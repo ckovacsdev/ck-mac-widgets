@@ -105,7 +105,7 @@ const themeVariables = ({ mode, accent }) => {
   };
 };
 
-// The boxes in the dashboard, in order, with the data each one needs and its usual width.
+// The boxes in the dashboard, in their usual order, with the data and width of each.
 const BOXES = {
   leetcode: { name: "LeetCode", sources: ["leetcode"], width: "half" },
   claude: { name: "Claude Usage", sources: ["claude"], width: "half" },
@@ -133,12 +133,14 @@ const loadSettings = () => {
   } catch (e) {
     // Unreadable settings fall back to the defaults.
   }
-  const { mode, accent, closed, widths } = saved || {};
+  const { mode, accent, closed, widths, order } = saved || {};
   const known = (options, name) => Object.prototype.hasOwnProperty.call(options, name);
   return {
     mode: known(MODES, mode) ? mode : "Dark",
     accent: known(ACCENTS, accent) ? accent : "Blue",
     closed: Array.isArray(closed) ? Object.keys(BOXES).filter((box) => closed.includes(box)) : [],
+    // Any box missing from the saved order goes last.
+    order: Array.from(new Set((Array.isArray(order) ? order : []).filter((box) => known(BOXES, box)).concat(Object.keys(BOXES)))),
     // Only the widths someone picked, as { box: "full" or "half" }.
     widths: Object.assign({}, ...Object.keys(BOXES)
       .filter((box) => widths && ["full", "half"].includes(widths[box]))
@@ -180,17 +182,33 @@ const setClosed = (box, closed, dispatch) =>
 const setWidth = (box, width, dispatch) =>
   saveSettings({ widths: { ...currentSettings.widths, [box]: width } }, dispatch);
 
-// Arranges the open boxes in rows of one full box or up to two halves. A half box moves up
-// into the first free spot. One left alone fills its row, unless half was picked for it.
-const arrange = ({ closed, widths }) => {
+const isHalf = ({ widths }, box) => (widths[box] || BOXES[box].width) === "half";
+
+// Arranges the open boxes, in order, in rows of one full box or up to two halves. A half box
+// alone in its row fills it, unless half was picked for it.
+const arrange = (settings) => {
   const rows = [];
-  Object.keys(BOXES).filter((box) => !closed.includes(box)).forEach((box) => {
-    const half = (widths[box] || BOXES[box].width) === "half";
-    const free = half && rows.find((row) => row.length === 1 && row[0].half);
-    if (free) free.push({ box, half });
+  settings.order.filter((box) => !settings.closed.includes(box)).forEach((box) => {
+    const half = isHalf(settings, box);
+    const last = rows[rows.length - 1];
+    if (half && last && last.length === 1 && last[0].half) last.push({ box, half });
     else rows.push([{ box, half }]);
   });
-  return rows.map((row) => (row.length === 1 && !widths[row[0].box] ? [{ ...row[0], half: false }] : row));
+  return rows.map((row) => (row.length === 1 && !settings.widths[row[0].box] ? [{ ...row[0], half: false }] : row));
+};
+
+// The order after dropping a box on another one: it takes that spot, and the rest move over.
+const reorder = (settings, box, target) => {
+  const rows = arrange(settings).map((row) => row.map((item) => item.box));
+  const open = [].concat(...rows);
+  const later = open.indexOf(target) > open.indexOf(box);
+  const row = rows.find((boxes) => boxes.includes(target));
+  // A full box goes past the whole row, so it does not split up a pair.
+  const spot = isHalf(settings, box) ? target : row[later ? row.length - 1 : 0];
+  const moved = open.filter((other) => other !== box);
+  moved.splice(moved.indexOf(spot) + (later ? 1 : 0), 0, box);
+  // Closed boxes keep their place in the order.
+  return settings.order.map((other) => (settings.closed.includes(other) ? other : moved.shift()));
 };
 
 const isLoneHalf = (row) => Boolean(row) && row.length === 1 && row[0].half;
@@ -208,6 +226,8 @@ export const initialState = {
   layout: loadLayout(),
   covered: false,
   settings: currentSettings,
+  // The box being dragged to a new place, if any.
+  moving: null,
   // Either { type: "settings" } or { type: "box", box, x, y } while a menu is open.
   menu: null,
 };
@@ -229,6 +249,7 @@ export const updateState = (event, previous) => {
     const others = previous.expanded.filter((id) => id !== event.id);
     return { ...previous, expanded: others.length < previous.expanded.length ? others : others.concat(event.id) };
   }
+  if (event.type === "MOVING") return { ...previous, moving: event.box, menu: null };
   if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
     return { ...previous, sources: { ...previous.sources, ...JSON.parse(event.output) }, failure: null };
@@ -288,6 +309,7 @@ const grid = css`
   gap: calc(${NATIVE_GAP}px / var(--scale));
 `;
 const panel = css`
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -295,6 +317,25 @@ const panel = css`
   border-radius: calc(${NATIVE_RADIUS}px / var(--scale));
   background: var(--panel);
   -webkit-backdrop-filter: blur(20px);
+  &:hover > [data-grip] { opacity: 0.7; }
+  & > [data-grip]:hover { opacity: 1; }
+`;
+const movingPanel = css`box-shadow: inset 0 0 0 2px ${COLORS.accent}; & > [data-grip] { opacity: 1; }`;
+// In the margin left of the heading, so showing it moves nothing.
+const grip = css`
+  position: absolute;
+  top: 14px;
+  left: 2px;
+  width: 17px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: ${COLORS.muted};
+  opacity: 0;
+  transition: opacity 0.12s;
+  cursor: grab;
+  &:active { cursor: grabbing; }
 `;
 const wide = css`grid-column: 1 / -1;`;
 // Where a single half box ends, measured from the right edge of the dashboard.
@@ -500,8 +541,9 @@ const Bar = ({ label, value, percent, color = COLORS.accent }) => (
   </div>
 );
 
-const Claude = ({ source, className }) => (
+const Claude = ({ source, className, handle }) => (
   <div className={className} data-box="claude">
+    {handle}
     <div className={heading}>Claude usage</div>
     <div className={body}>
       {source.data &&
@@ -528,8 +570,9 @@ const Claude = ({ source, className }) => (
 
 const inDays = (count) => `${count} ${count === 1 ? "day" : "days"}`;
 
-const LeetCode = ({ source, className, underButtons }) => (
+const LeetCode = ({ source, className, handle, underButtons }) => (
   <div className={className} data-box="leetcode">
+    {handle}
     <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
       <span>LeetCode</span>
       {source.data && source.data.streak && (
@@ -557,7 +600,7 @@ const LeetCode = ({ source, className, underButtons }) => (
   </div>
 );
 
-const Contributions = ({ github, gitlab, className, half, underButtons }) => {
+const Contributions = ({ github, gitlab, className, handle, half, underButtons }) => {
   const hub = (github.data && github.data.days) || {};
   const lab = (gitlab.data && gitlab.data.days) || {};
   // Public GitHub days are in UTC, so its newest day can be ahead of the local date.
@@ -587,6 +630,7 @@ const Contributions = ({ github, gitlab, className, half, underButtons }) => {
 
   return (
     <div className={className} data-box="contributions">
+      {handle}
       <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
         <span>{(hubTotal + labTotal).toLocaleString()} contributions{half ? "" : " in the last year"}</span>
         <span className={muted}>
@@ -685,12 +729,13 @@ const Project = ({ project, open, half, dispatch }) => {
 
 const runningProjects = (servers) => (servers && servers.data && servers.data.projects) || [];
 
-const Servers = ({ source, expanded, className, half, paired, underButtons, dispatch }) => {
+const Servers = ({ source, expanded, className, handle, half, paired, underButtons, dispatch }) => {
   const projects = runningProjects(source);
   if (projects.length === 0 && paired) {
     // Beside another box this one is as tall as its neighbor, so it says more than a heading.
     return (
       <div className={className} data-box="servers">
+        {handle}
         <div className={heading}>Dev servers</div>
         <div className={emptyBody}>{source.error ? "" : "No dev servers running"}</div>
         <Footer sources={[source]} />
@@ -700,6 +745,7 @@ const Servers = ({ source, expanded, className, half, paired, underButtons, disp
   if (projects.length === 0) {
     return (
       <div className={`${className} ${headerOnly}`} data-box="servers">
+        {handle}
         <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
           <span>Dev servers</span>
           {source.error ? <span className={problem}>⚠ {source.error}</span> : <span className={muted}>None running</span>}
@@ -709,6 +755,7 @@ const Servers = ({ source, expanded, className, half, paired, underButtons, disp
   }
   return (
     <div className={className} data-box="servers">
+      {handle}
       <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
         <span>Dev servers</span>
         <span className={muted}>{projects.length} {projects.length === 1 ? "project" : "projects"} running</span>
@@ -874,6 +921,35 @@ const startDrag = (event, element, dispatch, change) => {
   window.addEventListener("mouseup", stop);
 };
 
+// Moves a box to wherever the mouse goes, rearranging the others along the way.
+const startMoving = (event, box, dispatch) => {
+  event.stopPropagation();
+  if (event.button !== 0 || event.ctrlKey) return;
+  event.preventDefault();
+  dispatch({ type: "MOVING", box });
+  let last = null;
+  const move = (e) => {
+    const element = document.elementFromPoint(e.clientX, e.clientY);
+    const over = element && element.closest("[data-box]");
+    const target = over && over.getAttribute("data-box");
+    if (!target) return;
+    // After a move the mouse can still be over the same neighbor, or for a full box over the
+    // other half of the same row. Moving again would send the box straight back.
+    const row = arrange(currentSettings).find((items) => items.some((item) => item.box === target));
+    const place = isHalf(currentSettings, box) ? target : row.map((item) => item.box).sort().join();
+    if (place === last) return;
+    last = place;
+    if (target !== box) saveSettings({ order: reorder(currentSettings, box, target) }, dispatch);
+  };
+  const stop = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", stop);
+    dispatch({ type: "MOVING", box: null });
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", stop);
+};
+
 const moveBy = (start, dx, dy) => ({ ...start, x: start.x + dx, y: start.y + dy });
 
 // The top-left corner stays put, so growth stops at the edge of the screen.
@@ -891,6 +967,14 @@ const Gear = () => (
     <path d="M8.7 4.2L8.9 1.9L11.1 1.9L11.3 4.2L13.2 4.9L14.9 3.5L16.5 5.1L15.1 6.8L15.8 8.7L18.1 8.9L18.1 11.1L15.8 11.3L15.1 13.2L16.5 14.9L14.9 16.5L13.2 15.1L11.3 15.8L11.1 18.1L8.9 18.1L8.7 15.8L6.8 15.1L5.1 16.5L3.5 14.9L4.9 13.2L4.2 11.3L1.9 11.1L1.9 8.9L4.2 8.7L4.9 6.8L3.5 5.1L5.1 3.5L6.8 4.9Z" />
     <circle cx="10" cy="10" r="2.7" />
   </svg>
+);
+
+const Grip = ({ box, dispatch }) => (
+  <span data-grip className={grip} title="Drag to reorder" onMouseDown={(e) => startMoving(e, box, dispatch)}>
+    <svg width="7" height="12" viewBox="0 0 7 12" fill="currentColor">
+      {[1.5, 6, 10.5].map((y) => [1.5, 5.5].map((x) => <circle key={`${x},${y}`} cx={x} cy={y} r="1.1" />))}
+    </svg>
+  </span>
 );
 
 const Check = () => (
@@ -939,7 +1023,7 @@ const SettingsMenu = ({ settings, place, right, dispatch }) => (
     place={place}
   >
     <div className={menuTitle}>Show</div>
-    {Object.keys(BOXES).map((box) => {
+    {settings.order.map((box) => {
       const open = !settings.closed.includes(box);
       return <MenuItem key={box} checked={open} onClick={() => setClosed(box, open, dispatch)}>{BOXES[box].name}</MenuItem>;
     })}
@@ -1029,7 +1113,7 @@ const typicalHeight = (rows, serversRunning) => ({
   narrow: isNarrow(rows),
 });
 
-const Boxes = ({ sources, servers, expanded, rows, dispatch }) => {
+const Boxes = ({ sources, servers, expanded, rows, moving, dispatch }) => {
   if (rows.length === 0) {
     return <div className={panel}>All boxes are closed. Right-click here to reopen one.</div>;
   }
@@ -1042,12 +1126,13 @@ const Boxes = ({ sources, servers, expanded, rows, dispatch }) => {
     if (box === "servers" && servers) {
       return <Servers key={box} source={servers} expanded={expanded} dispatch={dispatch} {...props} />;
     }
-    return <div key={box} className={props.className} data-box={box}>Loading…</div>;
+    return <div key={box} className={props.className} data-box={box}>{props.handle}Loading…</div>;
   };
   return (
     <div className={grid} style={isNarrow(rows) ? { gridTemplateColumns: "1fr" } : {}}>
       {[].concat(...rows.map((row, r) => row.map(({ box, half }, i) => content(box, {
-        className: half ? panel : `${panel} ${wide}`,
+        className: [panel, !half && wide, box === moving && movingPanel].filter(Boolean).join(" "),
+        handle: <Grip box={box} dispatch={dispatch} />,
         half,
         paired: row.length === 2,
         // The gear and × sit on the last box of the first row.
@@ -1057,7 +1142,7 @@ const Boxes = ({ sources, servers, expanded, rows, dispatch }) => {
   );
 };
 
-export const render = ({ sources, servers, expanded, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
+export const render = ({ sources, servers, expanded, moving, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
   const rows = arrange(settings);
   const narrow = isNarrow(rows);
   const place = fit(layout, typicalHeight(rows, runningProjects(servers).length > 0));
@@ -1091,7 +1176,7 @@ export const render = ({ sources, servers, expanded, failure, notice, layout, co
           onMouseDown={(e) => e.stopPropagation()}
         />
       )}
-      {sources ? <Boxes sources={sources} servers={servers} expanded={expanded} rows={rows} dispatch={dispatch} /> : <div className={panel}>Loading…</div>}
+      {sources ? <Boxes sources={sources} servers={servers} expanded={expanded} rows={rows} moving={moving} dispatch={dispatch} /> : <div className={panel}>Loading…</div>}
       {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
       <div data-settings onMouseDown={(e) => e.stopPropagation()}>
         <div className={cornerButtons} style={topInset ? { right: `calc(${HALF_INSET} + 12px)` } : {}}>
