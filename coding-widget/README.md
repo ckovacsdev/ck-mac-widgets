@@ -1,6 +1,6 @@
 # coding-widget
 
-![The dashboard on a macOS desktop: LeetCode progress and Claude usage on top, a year of GitHub and GitLab contributions below](screenshot.png)
+![The dashboard on a macOS desktop: LeetCode progress and Claude usage on top, a year of GitHub and GitLab contributions in the middle, running dev servers below](screenshot.png)
 
 A live desktop dashboard for macOS:
 
