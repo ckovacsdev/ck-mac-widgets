@@ -239,11 +239,8 @@ export const updateState = (event, previous) => {
   }
   if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open, menu: null };
   if (event.type === "MENU") return { ...previous, menu: event.menu };
-  if (event.type === "SETTINGS") {
-    // The settings menu stays open for more changes; the right-click menu is done after one.
-    const { menu } = previous;
-    return { ...previous, settings: event.settings, menu: menu && menu.type === "settings" ? menu : null };
-  }
+  // Menus stay open after a choice, so several can be made in a row.
+  if (event.type === "SETTINGS") return { ...previous, settings: event.settings };
   if (event.type === "SERVERS") return { ...previous, servers: { ...previous.servers, ...event.servers } };
   if (event.type === "EXPAND") {
     const others = previous.expanded.filter((id) => id !== event.id);
@@ -1015,6 +1012,17 @@ const Menu = ({ x, y, height, place, children }) => {
   );
 };
 
+// Every box, with a check beside the open ones.
+const ShowItems = ({ settings, dispatch }) => (
+  <div>
+    <div className={menuTitle}>Show</div>
+    {settings.order.map((box) => {
+      const open = !settings.closed.includes(box);
+      return <MenuItem key={box} checked={open} onClick={() => setClosed(box, open, dispatch)}>{BOXES[box].name}</MenuItem>;
+    })}
+  </div>
+);
+
 const SettingsMenu = ({ settings, place, right, dispatch }) => (
   <Menu
     x={right - 12 * place.scale - MENU_WIDTH}
@@ -1022,11 +1030,7 @@ const SettingsMenu = ({ settings, place, right, dispatch }) => (
     height={254}
     place={place}
   >
-    <div className={menuTitle}>Show</div>
-    {settings.order.map((box) => {
-      const open = !settings.closed.includes(box);
-      return <MenuItem key={box} checked={open} onClick={() => setClosed(box, open, dispatch)}>{BOXES[box].name}</MenuItem>;
-    })}
+    <ShowItems settings={settings} dispatch={dispatch} />
     <div className={menuLine} />
     <div className={menuTitle}>Appearance</div>
     {Object.keys(MODES).map((mode) => (
@@ -1053,32 +1057,24 @@ const SettingsMenu = ({ settings, place, right, dispatch }) => (
   </Menu>
 );
 
-// The right-click menu: this box's width, closing it, and reopening any that are closed.
+// The right-click menu: this box's width, and which boxes are open.
 const BoxMenu = ({ box, x, y, settings, place, dispatch }) => {
-  const { closed } = settings;
   const shown = [].concat(...arrange(settings)).find((item) => item.box === box);
-  const items = (shown ? 3 : 0) + closed.length;
-  const lines = (shown ? 1 : 0) + (shown && closed.length > 0 ? 1 : 0);
   return (
-    <Menu x={x} y={y} height={10 + 22 * items + 11 * lines} place={place}>
+    <Menu x={x} y={y} height={shown ? 173 : 118} place={place}>
       {shown && <MenuItem checked={!shown.half} onClick={() => setWidth(box, "full", dispatch)}>Full Width</MenuItem>}
       {shown && <MenuItem checked={shown.half} onClick={() => setWidth(box, "half", dispatch)}>Half Width</MenuItem>}
       {shown && <div className={menuLine} />}
-      {shown && <MenuItem onClick={() => setClosed(box, true, dispatch)}>Close {BOXES[box].name}</MenuItem>}
-      {shown && closed.length > 0 && <div className={menuLine} />}
-      {closed.map((other) => (
-        <MenuItem key={other} onClick={() => setClosed(other, false, dispatch)}>Reopen {BOXES[other].name}</MenuItem>
-      ))}
+      <ShowItems settings={settings} dispatch={dispatch} />
     </Menu>
   );
 };
 
-const openBoxMenu = (event, settings, dispatch) => {
+const openBoxMenu = (event, dispatch) => {
   event.preventDefault();
   if (event.target.closest("[data-settings]")) return;
   const element = event.target.closest("[data-box]");
   const box = element ? element.getAttribute("data-box") : null;
-  if (!box && settings.closed.length === 0) return;
   dispatch({ type: "MENU", menu: { type: "box", box, x: event.clientX, y: event.clientY } });
 };
 
@@ -1162,7 +1158,7 @@ export const render = ({ sources, servers, expanded, moving, failure, notice, la
         pointerEvents: covered ? "none" : "auto",
       }}
       onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
-      onContextMenu={(e) => openBoxMenu(e, settings, dispatch)}
+      onContextMenu={(e) => openBoxMenu(e, dispatch)}
     >
       {openMenu && (
         <div
