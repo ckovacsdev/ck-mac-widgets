@@ -448,8 +448,8 @@ export const render = ({ sources, failure, layout, covered, notice }, dispatch) 
   >
     {sources ? (
       <div className={grid}>
-        <Claude source={sources.claude} />
         <LeetCode source={sources.leetcode} />
+        <Claude source={sources.claude} />
         <Contributions github={sources.github} gitlab={sources.gitlab} />
       </div>
     ) : <div className={panel}>Loading…</div>}

@@ -2,8 +2,8 @@
 
 A live desktop dashboard for macOS:
 
-- **Top left:** Claude Pro/Max usage limits (5-hour and weekly)
-- **Top right:** LeetCode problems solved
+- **Top left:** LeetCode problems solved
+- **Top right:** Claude Pro/Max usage limits (5-hour and weekly)
 - **Bottom:** GitHub and GitLab contributions, added together per day
 
 Each panel shows when it was last updated. If a refresh fails, it keeps the last good data and says so.
