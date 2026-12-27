@@ -15,16 +15,28 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path.home() / "Library/Caches/coding-widget/data.json"
 RETRY_SECONDS = 120
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 class SetupNeeded(Exception):
     """Something the user has to configure. The message is shown in the widget."""
+
+
+class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise RuntimeError("Blocked an insecure redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
 
 
 def http_get(url, headers=None, body=None):
@@ -35,8 +47,27 @@ def http_get(url, headers=None, body=None):
         data=json.dumps(body).encode() if body is not None else None,
         headers={"User-Agent": "coding-widget", "Content-Type": "application/json", **(headers or {})},
     )
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return response.read().decode()
+    with OPENER.open(request, timeout=20) as response:
+        content = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(content) > MAX_RESPONSE_BYTES:
+        raise RuntimeError("Response was too large")
+    return content.decode()
+
+
+def clean_days(days):
+    """Check a {"YYYY-MM-DD": count} calendar and drop the empty days."""
+    if not isinstance(days, dict):
+        raise RuntimeError("Calendar data has an unexpected format")
+    # Calendars may use a time zone that is already on the next day.
+    latest = date.today() + timedelta(days=1)
+    for day, count in days.items():
+        try:
+            valid = date.fromisoformat(day) <= latest and type(count) is int and count >= 0
+        except ValueError:
+            valid = False
+        if not valid:
+            raise RuntimeError("Calendar data has an unexpected format")
+    return {day: count for day, count in days.items() if count}
 
 
 def setting(config, key):
@@ -96,9 +127,9 @@ def fetch_leetcode(config):
     ))["data"]
     if not data["matchedUser"]:
         raise SetupNeeded("LeetCode username not found")
-    totals = {row["difficulty"]: row["count"] for row in data["allQuestionsCount"]}
+    totals = {row["difficulty"]: int(row["count"]) for row in data["allQuestionsCount"]}
     solved = data["matchedUser"]["submitStatsGlobal"]["acSubmissionNum"]
-    return {"solved": {row["difficulty"]: row["count"] for row in solved}, "totals": totals}
+    return {"solved": {row["difficulty"]: int(row["count"]) for row in solved}, "totals": totals}
 
 
 class GitHubCalendar(HTMLParser):
@@ -133,13 +164,13 @@ def fetch_github(config):
     # Without this, a page redesign would look like a year of no activity.
     if not calendar.dates or len(calendar.days) != len(calendar.dates):
         raise RuntimeError("GitHub's calendar page has changed")
-    return {"days": {date: count for date, count in calendar.days.items() if count}}
+    return {"days": clean_days(calendar.days)}
 
 
 def fetch_gitlab(config):
     username = urllib.parse.quote(setting(config, "gitlab_username"), safe="")
     base = config.get("gitlab_url", "https://gitlab.com").rstrip("/")
-    return {"days": json.loads(http_get(f"{base}/users/{username}/calendar.json"))}
+    return {"days": clean_days(json.loads(http_get(f"{base}/users/{username}/calendar.json")))}
 
 
 # name: (function, refresh interval in seconds)
