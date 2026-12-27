@@ -7,15 +7,95 @@ const WIDTH = 860;
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 2.5;
 const STORAGE_KEY = "coding-widget-layout";
+const SETTINGS_KEY = "coding-widget-settings";
 
+// Colors are CSS variables, so changing the settings recolors everything at once.
 const COLORS = {
-  ink: "#efefef",
-  muted: "#a6a6a6",
-  accent: "#338ced",
-  warning: "#fbb315",
+  ink: "var(--ink)",
+  muted: "var(--muted)",
+  accent: "var(--accent)",
+  warning: "var(--warning)",
   critical: "#dc3c3d",
   // No activity, then low to high.
-  levels: ["rgba(255,255,255,0.07)", "#0f4a96", "#2370cd", "#519ced", "#b6d5f8"],
+  levels: ["var(--empty)", "var(--level-1)", "var(--level-2)", "var(--level-3)", "var(--level-4)"],
+};
+
+const MODES = {
+  Light: {
+    "--ink": "#191919",
+    "--muted": "#5f5f5f",
+    "--panel": "rgba(255, 255, 255, 0.9)",
+    "--raised": "#fafafa",
+    "--line": "rgba(0, 0, 0, 0.14)",
+    "--empty": "rgba(0, 0, 0, 0.07)",
+    "--warning": "#a86400",
+  },
+  Dark: {
+    "--ink": "#efefef",
+    "--muted": "#a6a6a6",
+    "--panel": "rgba(25, 25, 25, 0.88)",
+    "--raised": "#303030",
+    "--line": "rgba(255, 255, 255, 0.16)",
+    "--empty": "rgba(255, 255, 255, 0.07)",
+    "--warning": "#fbb315",
+  },
+};
+
+// For each mode: the accent for bars, then the chart's four shades from low to high.
+// The shades are checked for even steps and for contrast against the panel.
+const ACCENTS = {
+  Blue: {
+    swatch: "#0a84ff",
+    dark: ["#338ced", "#0f4a96", "#2370cd", "#519ced", "#b6d5f8"],
+    light: ["#1a73d5", "#80b4f6", "#4a93ed", "#106dce", "#014182"],
+  },
+  Purple: {
+    swatch: "#bf5af2",
+    dark: ["#ae6dee", "#673594", "#8f4ecc", "#b47cef", "#dec3ff"],
+    light: ["#8f4ecc", "#c39cf0", "#ab72e5", "#8947c5", "#562281"],
+  },
+  Pink: {
+    swatch: "#ff4f9a",
+    dark: ["#e65598", "#8d2057", "#c3337a", "#e967a1", "#febbd4"],
+    light: ["#c3337a", "#ee8fb5", "#df5e97", "#bc2b74", "#7a0546"],
+  },
+  Red: {
+    swatch: "#ff453a",
+    dark: ["#f05653", "#942023", "#cc3336", "#f36963", "#febfb9"],
+    light: ["#cc3336", "#f69189", "#e85f5a", "#c52b30", "#800312"],
+  },
+  Orange: {
+    swatch: "#ff9f0a",
+    dark: ["#dc701c", "#813d02", "#b45700", "#e07e3c", "#f8c4a6"],
+    light: ["#b45700", "#e69e72", "#d57532", "#ab5202", "#693002"],
+  },
+  Yellow: {
+    swatch: "#ffd60a",
+    dark: ["#b48c05", "#674f00", "#906f02", "#bc962c", "#e2cfa2"],
+    light: ["#906f02", "#c9ae6c", "#b28d1f", "#896a01", "#533f03"],
+  },
+  Green: {
+    swatch: "#30d158",
+    dark: ["#3fab54", "#066422", "#138c35", "#56b364", "#b3deb6"],
+    light: ["#138c35", "#84c38a", "#4ca95b", "#01862f", "#01511a"],
+  },
+  Graphite: {
+    swatch: "#8e8e93",
+    dark: ["#8e929a", "#4f5358", "#70757c", "#979ca2", "#cfd1d5"],
+    light: ["#70757c", "#aeb1b6", "#8e9299", "#6b6f76", "#3f4348"],
+  },
+};
+
+const themeVariables = ({ mode, accent }) => {
+  const [main, ...levels] = ACCENTS[accent][mode.toLowerCase()];
+  return {
+    ...MODES[mode],
+    "--accent": main,
+    "--track": `${main}38`,
+    // The darker accent keeps white menu text readable in both modes.
+    "--highlight": ACCENTS[accent].light[0],
+    ...Object.assign({}, ...levels.map((color, i) => ({ [`--level-${i + 1}`]: color }))),
+  };
 };
 
 export const command = "/usr/bin/python3 coding-widget/lib/fetch.py";
@@ -30,15 +110,37 @@ const loadLayout = () => {
   }
 };
 
+const loadSettings = () => {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+  } catch (e) {
+    // Unreadable settings fall back to the defaults.
+  }
+  const { mode, accent } = saved || {};
+  const known = (options, name) => Object.prototype.hasOwnProperty.call(options, name);
+  return { mode: known(MODES, mode) ? mode : "Dark", accent: known(ACCENTS, accent) ? accent : "Blue" };
+};
+
 // A null layout means the default: full size, centered near the top.
-export const initialState = { sources: null, failure: null, layout: loadLayout(), covered: false, notice: null };
+export const initialState = {
+  sources: null,
+  failure: null,
+  notice: null,
+  layout: loadLayout(),
+  covered: false,
+  settings: loadSettings(),
+  menuOpen: false,
+};
 
 export const updateState = (event, previous) => {
   if (event.type === "QUIT_FAILED") return { ...previous, failure: "Could not quit Übersicht" };
   if (event.type === "FINDER_DENIED") {
     return { ...previous, notice: "To keep icons clear, allow Übersicht to control Finder in Privacy & Security > Automation" };
   }
-  if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open };
+  if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open, menuOpen: false };
+  if (event.type === "MENU") return { ...previous, menuOpen: event.open };
+  if (event.type === "SETTINGS") return { ...previous, settings: event.settings, menuOpen: false };
   if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
     return { ...previous, sources: JSON.parse(event.output), failure: null };
@@ -50,7 +152,6 @@ export const updateState = (event, previous) => {
 export const className = `
   top: 0;
   left: 0;
-  color: ${COLORS.ink};
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
@@ -61,6 +162,7 @@ export const className = `
 const dashboard = css`
   position: absolute;
   width: ${WIDTH}px;
+  color: ${COLORS.ink};
   transform-origin: 0 0;
   cursor: grab;
   transition: opacity 0.12s;
@@ -97,7 +199,7 @@ const panel = css`
   flex-direction: column;
   padding: 18px 20px 14px;
   border-radius: 14px;
-  background: rgba(25, 25, 25, 0.88);
+  background: var(--panel);
   -webkit-backdrop-filter: blur(20px);
 `;
 const wide = css`grid-column: 1 / -1;`;
@@ -108,10 +210,8 @@ const heading = css`
   font-size: 14px;
   font-weight: 600;
 `;
-const closeButton = css`
-  position: absolute;
-  top: 12px;
-  right: 12px;
+const cornerButtons = css`position: absolute; top: 12px; right: 12px; display: flex; gap: 2px;`;
+const cornerButton = css`
   width: 26px;
   height: 26px;
   padding: 0;
@@ -122,7 +222,54 @@ const closeButton = css`
   font-size: 18px;
   line-height: 26px;
   cursor: pointer;
-  &:hover, &:focus-visible { background: rgba(255, 255, 255, 0.14); color: ${COLORS.ink}; }
+  & svg { display: block; margin: auto; }
+  &:hover, &:focus-visible, &[aria-expanded="true"] { background: var(--line); color: ${COLORS.ink}; }
+`;
+// Sized and spaced like a macOS menu.
+const menu = css`
+  position: absolute;
+  z-index: 2;
+  top: 42px;
+  right: 12px;
+  width: 208px;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: 0 0 0 0.5px var(--line), 0 10px 30px rgba(0, 0, 0, 0.35);
+  transform-origin: 100% 0;
+  font-size: 13px;
+  cursor: default;
+`;
+const menuTitle = css`padding: 3px 9px 2px; font-size: 11px; font-weight: 600; color: ${COLORS.muted};`;
+const menuLine = css`height: 1px; margin: 5px 9px; background: var(--line);`;
+const menuItem = css`
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 22px;
+  padding: 0 9px 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: 0;
+  & > span { width: 18px; text-align: center; }
+  &:hover, &:focus-visible { background: var(--highlight); color: #fff; }
+`;
+const swatches = css`display: flex; justify-content: space-between; padding: 4px 9px 6px;`;
+const swatchButton = css`
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+  color: #fff;
+  outline: 0;
+  & svg { display: block; margin: auto; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.7)); }
+  &:hover, &:focus-visible { box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px ${COLORS.muted}; }
 `;
 const body = css`flex: 1;`;
 const muted = css`color: ${COLORS.muted}; font-weight: 400;`;
@@ -137,7 +284,7 @@ const footer = css`
 const problem = css`color: ${COLORS.warning};`;
 const row = css`margin-bottom: 12px;`;
 const rowText = css`display: flex; justify-content: space-between; margin-bottom: 5px;`;
-const track = css`height: 6px; border-radius: 3px; background: rgba(51, 140, 237, 0.22); overflow: hidden;`;
+const track = css`height: 6px; border-radius: 3px; background: var(--track); overflow: hidden;`;
 const leetcodeBody = css`display: flex; align-items: center; gap: 28px; flex: 1;`;
 const hero = css`font-size: 48px; font-weight: 600; line-height: 1;`;
 const breakdown = css`flex: 1;`;
@@ -157,7 +304,8 @@ const cell = css`
     bottom: 18px;
     padding: 6px 9px;
     border-radius: 6px;
-    background: #383838;
+    background: var(--raised);
+    box-shadow: 0 0 0 0.5px var(--line), 0 3px 10px rgba(0, 0, 0, 0.25);
     font-size: 11px;
     white-space: nowrap;
     pointer-events: none;
@@ -344,6 +492,7 @@ export const init = (dispatch) => {
   const isCurrent = () => window.codingWidgetLoop === loop;
   watchMissionControl(isCurrent, dispatch);
   keepIconsClear(isCurrent, dispatch);
+  closeMenuWhenLeaving(dispatch);
 };
 
 // Hides the dashboard during Mission Control, like the built-in widgets. Each run of
@@ -432,43 +581,138 @@ const resizeBy = (start, dx, dy, height) => ({
   ),
 });
 
+const Gear = () => (
+  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+    <path d="M8.7 4.2L8.9 1.9L11.1 1.9L11.3 4.2L13.2 4.9L14.9 3.5L16.5 5.1L15.1 6.8L15.8 8.7L18.1 8.9L18.1 11.1L15.8 11.3L15.1 13.2L16.5 14.9L14.9 16.5L13.2 15.1L11.3 15.8L11.1 18.1L8.9 18.1L8.7 15.8L6.8 15.1L5.1 16.5L3.5 14.9L4.9 13.2L4.2 11.3L1.9 11.1L1.9 8.9L4.2 8.7L4.9 6.8L3.5 5.1L5.1 3.5L6.8 4.9Z" />
+    <circle cx="10" cy="10" r="2.7" />
+  </svg>
+);
+
+const Check = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M1.5 5.5L4 8L8.5 2" />
+  </svg>
+);
+
+const SettingsMenu = ({ settings, scale, dispatch }) => {
+  const choose = (change) => {
+    const next = { ...settings, ...change };
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    } catch (e) {
+      // Storage is unavailable; the choice still applies until the next reload.
+    }
+    dispatch({ type: "SETTINGS", settings: next });
+  };
+  // Undo the dashboard's scale, so the menu is always the size of a real one.
+  return (
+    <div className={menu} role="menu" style={{ transform: `scale(${1 / scale})` }}>
+      <div className={menuTitle}>Appearance</div>
+      {Object.keys(MODES).map((mode) => (
+        <button
+          key={mode}
+          className={menuItem}
+          role="menuitemradio"
+          aria-checked={settings.mode === mode}
+          onClick={() => choose({ mode })}
+        >
+          <span>{settings.mode === mode && <Check />}</span>{mode}
+        </button>
+      ))}
+      <div className={menuLine} />
+      <div className={menuTitle}>Accent Color</div>
+      <div className={swatches}>
+        {Object.keys(ACCENTS).map((accent) => (
+          <button
+            key={accent}
+            className={swatchButton}
+            role="menuitemradio"
+            aria-checked={settings.accent === accent}
+            aria-label={accent}
+            title={accent}
+            style={{ background: ACCENTS[accent].swatch }}
+            onClick={() => choose({ accent })}
+          >
+            {settings.accent === accent && <Check />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// Closes the menu on a click elsewhere, on Escape, or when another app takes over.
+const closeMenuWhenLeaving = (dispatch) => {
+  const close = () => dispatch({ type: "MENU", open: false });
+  const listeners = {
+    mousedown: (e) => {
+      if (!(e.target.closest && e.target.closest("[data-settings]"))) close();
+    },
+    keydown: (e) => {
+      if (e.key === "Escape") close();
+    },
+    // Buttons also send blur when they are removed, which happens mid-render. Updating
+    // then would throw, so react only when the whole window loses focus.
+    blur: (e) => {
+      if (e.target === window) close();
+    },
+  };
+  Object.keys(listeners).forEach((name) => {
+    const old = (window.codingWidgetMenu || {})[name];
+    if (old) window.removeEventListener(name, old, true);
+    window.addEventListener(name, listeners[name], true);
+  });
+  window.codingWidgetMenu = listeners;
+};
+
 // Close to the real height; only used to fit the dashboard before it is measured.
 const TYPICAL_HEIGHT = 450;
 
-export const render = ({ sources, failure, layout, covered, notice }, dispatch) => (
-  <div
-    className={dashboard}
-    ref={(element) => { dashboardElement = element; }}
-    style={{
-      ...position(fit(layout, TYPICAL_HEIGHT)),
-      opacity: covered ? 0 : 1,
-      pointerEvents: covered ? "none" : "auto",
-    }}
-    onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
-  >
-    {sources ? (
-      <div className={grid}>
-        <LeetCode source={sources.leetcode} />
-        <Claude source={sources.claude} />
-        <Contributions github={sources.github} gitlab={sources.gitlab} />
-      </div>
-    ) : <div className={panel}>Loading…</div>}
-    {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
-    <button
-      className={closeButton}
-      title="Quit Übersicht"
-      aria-label="Quit Übersicht"
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={() => quit(dispatch)}
-    >×</button>
+export const render = ({ sources, failure, notice, layout, covered, settings, menuOpen }, dispatch) => {
+  const place = fit(layout, TYPICAL_HEIGHT);
+  return (
     <div
-      className={resizeHandle}
-      title="Drag to resize, double-click to reset"
-      onMouseDown={(e) => {
-        e.stopPropagation();
-        startDrag(e, e.currentTarget.parentElement, dispatch, resizeBy);
+      className={dashboard}
+      ref={(element) => { dashboardElement = element; }}
+      style={{
+        ...themeVariables(settings),
+        ...position(place),
+        opacity: covered ? 0 : 1,
+        pointerEvents: covered ? "none" : "auto",
       }}
-      onDoubleClick={() => saveLayout(null, dispatch)}
-    />
-  </div>
-);
+      onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
+    >
+      {sources ? (
+        <div className={grid}>
+          <LeetCode source={sources.leetcode} />
+          <Claude source={sources.claude} />
+          <Contributions github={sources.github} gitlab={sources.gitlab} />
+        </div>
+      ) : <div className={panel}>Loading…</div>}
+      {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
+      <div data-settings onMouseDown={(e) => e.stopPropagation()}>
+        <div className={cornerButtons}>
+          <button
+            className={cornerButton}
+            title="Settings"
+            aria-label="Settings"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => dispatch({ type: "MENU", open: !menuOpen })}
+          ><Gear /></button>
+          <button className={cornerButton} title="Quit Übersicht" aria-label="Quit Übersicht" onClick={() => quit(dispatch)}>×</button>
+        </div>
+        {menuOpen && <SettingsMenu settings={settings} scale={place.scale} dispatch={dispatch} />}
+      </div>
+      <div
+        className={resizeHandle}
+        title="Drag to resize, double-click to reset"
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          startDrag(e, e.currentTarget.parentElement, dispatch, resizeBy);
+        }}
+        onDoubleClick={() => saveLayout(null, dispatch)}
+      />
+    </div>
+  );
+};
