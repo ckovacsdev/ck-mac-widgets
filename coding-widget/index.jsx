@@ -1,4 +1,4 @@
-import { css } from "uebersicht";
+import { css, run } from "uebersicht";
 
 // Position and width of the dashboard, in screen points.
 const TOP = 40;
@@ -19,6 +19,7 @@ export const refreshFrequency = 60 * 1000;
 export const initialState = { sources: null, failure: null };
 
 export const updateState = (event, previous) => {
+  if (event.type === "QUIT_FAILED") return { ...previous, failure: "Could not quit Übersicht" };
   try {
     return { sources: JSON.parse(event.output), failure: null };
   } catch (e) {
@@ -59,6 +60,22 @@ const heading = css`
   margin-bottom: 14px;
   font-size: 14px;
   font-weight: 600;
+`;
+const closeButton = css`
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: ${COLORS.muted};
+  font-size: 18px;
+  line-height: 26px;
+  cursor: pointer;
+  &:hover, &:focus-visible { background: rgba(255, 255, 255, 0.14); color: ${COLORS.ink}; }
 `;
 const body = css`flex: 1;`;
 const muted = css`color: ${COLORS.muted}; font-weight: 400;`;
@@ -245,16 +262,20 @@ const Contributions = ({ github, gitlab }) => {
   );
 };
 
-export const render = ({ sources, failure }) => {
-  if (!sources) return <div className={panel}>{failure ? `⚠ ${failure}` : "Loading…"}</div>;
-  return (
-    <div>
+// Quits the whole app, which also stops its local server and every other widget.
+const quit = (dispatch) =>
+  run("/bin/bash coding-widget/lib/quit.sh").catch(() => dispatch({ type: "QUIT_FAILED" }));
+
+export const render = ({ sources, failure }, dispatch) => (
+  <div>
+    {sources ? (
       <div className={grid}>
         <Claude source={sources.claude} />
         <LeetCode source={sources.leetcode} />
         <Contributions github={sources.github} gitlab={sources.gitlab} />
       </div>
-      {failure && <div className={problem}>⚠ Refresh failed: {failure}</div>}
-    </div>
-  );
-};
+    ) : <div className={panel}>Loading…</div>}
+    {failure && <div className={problem}>⚠ {failure}</div>}
+    <button className={closeButton} title="Quit Übersicht" aria-label="Quit Übersicht" onClick={() => quit(dispatch)}>×</button>
+  </div>
+);

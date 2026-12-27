@@ -32,4 +32,5 @@ To count private contributions, turn on the private contributions setting in you
 - GitHub's public calendar uses UTC days, so evening work in the Americas can appear under the next day.
 - Commits mirrored between GitHub and GitLab count twice.
 - Hover over a day to see the GitHub/GitLab split. If hovering does nothing, check Übersicht's interaction settings.
+- The × in the top-right corner quits Übersicht, which stops its local server and any other widgets you run in it. To start again, open Übersicht from Applications. If × does nothing, turn on **Enable interaction** in Übersicht's preferences.
 - To move or resize the dashboard, change `TOP` and `WIDTH` at the top of `index.jsx`.
