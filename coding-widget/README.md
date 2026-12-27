@@ -1,5 +1,7 @@
 # coding-widget
 
+![The dashboard on a macOS desktop: LeetCode progress and Claude usage on top, a year of GitHub and GitLab contributions below](screenshot.png)
+
 A live desktop dashboard for macOS:
 
 - **Top left:** LeetCode problems solved, with your current and longest daily streaks
