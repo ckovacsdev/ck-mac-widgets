@@ -263,7 +263,7 @@ const heading = css`
   font-size: 14px;
   font-weight: 600;
 `;
-const cornerButtons = css`position: absolute; z-index: 1; top: 12px; right: 12px; display: flex; gap: 2px;`;
+const cornerButtons = css`position: absolute; z-index: 3; top: 12px; right: 12px; display: flex; gap: 2px;`;
 const cornerButton = css`
   width: 26px;
   height: 26px;
@@ -277,6 +277,27 @@ const cornerButton = css`
   cursor: pointer;
   & svg { display: block; margin: auto; }
   &:hover, &:focus-visible, &[aria-expanded="true"] { background: var(--line); color: ${COLORS.ink}; }
+`;
+// Appears under the × on hover, at the same readable size at any dashboard scale.
+const quitButton = css`
+  position: relative;
+  & > span { display: none; }
+  &:hover > span, &:focus-visible > span {
+    display: block;
+    position: absolute;
+    top: calc(100% + 6px / var(--scale));
+    right: 0;
+    padding: calc(5px / var(--scale)) calc(9px / var(--scale));
+    border-radius: calc(6px / var(--scale));
+    background: var(--raised);
+    box-shadow: 0 0 0 0.5px var(--line), 0 3px 10px rgba(0, 0, 0, 0.25);
+    color: ${COLORS.ink};
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: calc(11px / var(--scale));
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+  }
 `;
 // Sized and spaced like a macOS menu.
 const MENU_WIDTH = 208;
@@ -843,7 +864,13 @@ export const render = ({ sources, failure, notice, layout, covered, settings, me
             aria-expanded={settingsOpen}
             onClick={() => dispatch({ type: "MENU", menu: settingsOpen ? null : { type: "settings" } })}
           ><Gear /></button>
-          <button className={cornerButton} title="Quit Übersicht" aria-label="Quit Übersicht" onClick={() => quit(dispatch)}>×</button>
+          <button
+            className={`${cornerButton} ${quitButton}`}
+            aria-label="Quit Übersicht and close all of its widgets"
+            onClick={() => quit(dispatch)}
+          >
+            ×<span>This closes all Übersicht widgets</span>
+          </button>
         </div>
         {settingsOpen && <SettingsMenu settings={settings} place={place} dispatch={dispatch} />}
         {openMenu && openMenu.type === "box" && (
