@@ -11,6 +11,7 @@ const MAX_SCALE = 2.5;
 const NATIVE_RADIUS = 26.5;
 const NATIVE_GAP = 16;
 const NATIVE_GRID = 180;
+const CLAUDE_HEIGHT = 178;
 const SNAP_DISTANCE = 12;
 const STORAGE_KEY = "coding-widget-layout";
 const SETTINGS_KEY = "coding-widget-settings";
@@ -104,13 +105,13 @@ const themeVariables = ({ mode, accent }) => {
   };
 };
 
-// The boxes in the dashboard and the data each one needs.
+// The boxes in the dashboard, in order, with the data each one needs and its usual width.
 const BOXES = {
-  leetcode: { name: "LeetCode", sources: ["leetcode"] },
-  claude: { name: "Claude Usage", sources: ["claude"] },
-  contributions: { name: "Contributions", sources: ["github", "gitlab"] },
+  leetcode: { name: "LeetCode", sources: ["leetcode"], width: "half" },
+  claude: { name: "Claude Usage", sources: ["claude"], width: "half" },
+  contributions: { name: "Contributions", sources: ["github", "gitlab"], width: "full" },
   // Servers change often, so watchServers looks for them separately.
-  servers: { name: "Dev Servers", sources: [] },
+  servers: { name: "Dev Servers", sources: [], width: "full" },
 };
 
 export const refreshFrequency = 60 * 1000;
@@ -132,12 +133,16 @@ const loadSettings = () => {
   } catch (e) {
     // Unreadable settings fall back to the defaults.
   }
-  const { mode, accent, closed } = saved || {};
+  const { mode, accent, closed, widths } = saved || {};
   const known = (options, name) => Object.prototype.hasOwnProperty.call(options, name);
   return {
     mode: known(MODES, mode) ? mode : "Dark",
     accent: known(ACCENTS, accent) ? accent : "Blue",
     closed: Array.isArray(closed) ? Object.keys(BOXES).filter((box) => closed.includes(box)) : [],
+    // Only the widths someone picked, as { box: "full" or "half" }.
+    widths: Object.assign({}, ...Object.keys(BOXES)
+      .filter((box) => widths && ["full", "half"].includes(widths[box]))
+      .map((box) => ({ [box]: widths[box] }))),
   };
 };
 
@@ -171,6 +176,26 @@ const saveSettings = (change, dispatch) => {
 
 const setClosed = (box, closed, dispatch) =>
   saveSettings({ closed: currentSettings.closed.filter((b) => b !== box).concat(closed ? box : []) }, dispatch);
+
+const setWidth = (box, width, dispatch) =>
+  saveSettings({ widths: { ...currentSettings.widths, [box]: width } }, dispatch);
+
+// Arranges the open boxes in rows of one full box or up to two halves. A half box moves up
+// into the first free spot. One left alone fills its row, unless half was picked for it.
+const arrange = ({ closed, widths }) => {
+  const rows = [];
+  Object.keys(BOXES).filter((box) => !closed.includes(box)).forEach((box) => {
+    const half = (widths[box] || BOXES[box].width) === "half";
+    const free = half && rows.find((row) => row.length === 1 && row[0].half);
+    if (free) free.push({ box, half });
+    else rows.push([{ box, half }]);
+  });
+  return rows.map((row) => (row.length === 1 && !widths[row[0].box] ? [{ ...row[0], half: false }] : row));
+};
+
+const isLoneHalf = (row) => Boolean(row) && row.length === 1 && row[0].half;
+// With only single halves, the whole dashboard is half as wide.
+const isNarrow = (rows) => rows.length > 0 && rows.every(isLoneHalf);
 
 // A null layout means the default: full size, centered near the top.
 export const initialState = {
@@ -272,6 +297,8 @@ const panel = css`
   -webkit-backdrop-filter: blur(20px);
 `;
 const wide = css`grid-column: 1 / -1;`;
+// Where a single half box ends, measured from the right edge of the dashboard.
+const HALF_INSET = `(50% + ${NATIVE_GAP / 2}px / var(--scale))`;
 const heading = css`
   display: flex;
   justify-content: space-between;
@@ -406,6 +433,7 @@ const cell = css`
 const headerOnly = css`padding-bottom: 18px; & > div { margin-bottom: 0; }`;
 // A fixed height, so the dashboard keeps its size as more servers start and stop.
 const serverList = css`
+  flex: 1 0 112px;
   height: 112px;
   margin: 0 -8px;
   overflow-y: auto;
@@ -431,6 +459,8 @@ const serverList = css`
   & button:hover:enabled, & button:focus-visible { background: var(--line); }
 `;
 const serverGrid = css`display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 0 4px 18px;`;
+const serverGridHalf = css`display: grid; grid-template-columns: repeat(2, 1fr); padding: 0 0 4px 18px;`;
+const emptyBody = css`flex: 1; display: flex; align-items: center; justify-content: center; color: ${COLORS.muted};`;
 const chevron = css`flex: none; width: 10px; transition: transform 0.12s; & svg { display: block; }`;
 const clipped = css`min-width: 0; overflow: hidden; text-overflow: ellipsis;`;
 const pushed = css`margin-left: auto;`;
@@ -527,16 +557,18 @@ const LeetCode = ({ source, className, underButtons }) => (
   </div>
 );
 
-const Contributions = ({ github, gitlab, className, underButtons }) => {
+const Contributions = ({ github, gitlab, className, half, underButtons }) => {
   const hub = (github.data && github.data.days) || {};
   const lab = (gitlab.data && gitlab.data.days) || {};
   // Public GitHub days are in UTC, so its newest day can be ahead of the local date.
   const newest = [dayKey(new Date()), ...Object.keys(hub), ...Object.keys(lab)].sort().pop();
   const today = new Date(`${newest}T00:00`);
-  // 53 columns, Sunday to Saturday, ending with the current week.
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay() - 52 * 7);
+  // One column per week, Sunday to Saturday, ending with the current one. Half a box has
+  // room for half a year at the same size.
+  const columns = half ? 26 : 53;
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay() - (columns - 1) * 7);
   const weeks = [];
-  for (let w = 0; w < 53; w++) {
+  for (let w = 0; w < columns; w++) {
     const days = [];
     for (let d = 0; d < 7; d++) {
       const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7 + d);
@@ -556,7 +588,7 @@ const Contributions = ({ github, gitlab, className, underButtons }) => {
   return (
     <div className={className} data-box="contributions">
       <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
-        <span>{(hubTotal + labTotal).toLocaleString()} contributions in the last year</span>
+        <span>{(hubTotal + labTotal).toLocaleString()} contributions{half ? "" : " in the last year"}</span>
         <span className={muted}>
           GitHub {github.data ? hubTotal.toLocaleString() : "–"} · GitLab {gitlab.data ? labTotal.toLocaleString() : "–"}
         </span>
@@ -567,10 +599,10 @@ const Contributions = ({ github, gitlab, className, underButtons }) => {
           const newMonth = w > 0 && first.getMonth() !== weeks[w - 1][0].date.getMonth();
           return (
             <div className={week} key={days[0].key}>
-              <div className={month}>{newMonth && w < 51 ? first.toLocaleString([], { month: "short" }) : ""}</div>
+              <div className={month}>{newMonth && w < columns - 2 ? first.toLocaleString([], { month: "short" }) : ""}</div>
               {days.map((d) => (
                 <div className={cell} key={d.key} style={{ background: color(d.hub + d.lab) }}>
-                  <span style={w < 27 ? { left: 0 } : { right: 0 }}>
+                  <span style={w < columns / 2 ? { left: 0 } : { right: 0 }}>
                     <b>{d.hub + d.lab}</b> on {d.date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}
                     <br />GitHub {d.hub} · GitLab {d.lab}
                   </span>
@@ -602,14 +634,14 @@ const openServer = (url) => {
 const Server = ({ server, children }) => (
   <button
     disabled={!server.url}
-    title={server.url ? `Open ${server.url}` : undefined}
+    title={[server.kind, server.url && `Open ${server.url}`].filter(Boolean).join(" · ")}
     onClick={() => openServer(server.url)}
   >
     {children}
   </button>
 );
 
-const Project = ({ project, open, dispatch }) => {
+const Project = ({ project, open, half, dispatch }) => {
   const { name, servers, seconds } = project;
   const time = <span className={`${muted} ${pushed}`}>{runningFor(seconds)}</span>;
   if (servers.length === 1) {
@@ -637,12 +669,12 @@ const Project = ({ project, open, dispatch }) => {
         {time}
       </button>
       {open && (
-        <div className={serverGrid}>
+        <div className={half ? serverGridHalf : serverGrid}>
           {servers.map((server) => (
             <Server key={`${server.name}:${server.port}`} server={server}>
               <span className={clipped}>{server.name}</span>
               {server.port ? <span>:{server.port}</span> : <span className={muted}>no open port</span>}
-              {server.kind && <span className={`${muted} ${clipped}`}>{server.kind}</span>}
+              {server.kind && !half && <span className={`${muted} ${clipped}`}>{server.kind}</span>}
             </Server>
           ))}
         </div>
@@ -653,8 +685,18 @@ const Project = ({ project, open, dispatch }) => {
 
 const runningProjects = (servers) => (servers && servers.data && servers.data.projects) || [];
 
-const Servers = ({ source, expanded, className, underButtons, dispatch }) => {
+const Servers = ({ source, expanded, className, half, paired, underButtons, dispatch }) => {
   const projects = runningProjects(source);
+  if (projects.length === 0 && paired) {
+    // Beside another box this one is as tall as its neighbor, so it says more than a heading.
+    return (
+      <div className={className} data-box="servers">
+        <div className={heading}>Dev servers</div>
+        <div className={emptyBody}>{source.error ? "" : "No dev servers running"}</div>
+        <Footer sources={[source]} />
+      </div>
+    );
+  }
   if (projects.length === 0) {
     return (
       <div className={`${className} ${headerOnly}`} data-box="servers">
@@ -674,7 +716,7 @@ const Servers = ({ source, expanded, className, underButtons, dispatch }) => {
       {/* Pressing a row should not start dragging the dashboard. */}
       <div className={serverList} onMouseDown={(e) => { if (e.target.closest("button")) e.stopPropagation(); }}>
         {projects.map((project) => (
-          <Project key={project.id} project={project} open={expanded.includes(project.id)} dispatch={dispatch} />
+          <Project key={project.id} project={project} open={expanded.includes(project.id)} half={half} dispatch={dispatch} />
         ))}
       </div>
       <Footer sources={[source]} />
@@ -758,15 +800,16 @@ const watchMissionControl = async (isCurrent, dispatch) => {
 
 const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
 
-// The heights of the open rows, close to the real ones.
-const rowHeights = (closed, serversRunning) => [
-  closed.includes("leetcode") && closed.includes("claude") ? 0 : 219,
-  closed.includes("contributions") ? 0 : 219,
-  closed.includes("servers") ? 0 : serversRunning ? 207 : 56,
-].filter(Boolean);
+// The height of each box, close to the real one. A row is as tall as its tallest box.
+const boxHeight = (box, row, serversRunning) => {
+  if (box === "servers") return serversRunning ? 207 : row.length === 1 ? 56 : 0;
+  return box === "claude" && row.length === 1 ? CLAUDE_HEIGHT : 219;
+};
 
 // The dashboard's height is its boxes, which scale, plus gaps between rows, which do not.
-const rowGap = (closed) => NATIVE_GAP * Math.max(0, rowHeights(closed).length - 1);
+const rowGap = (rows) => NATIVE_GAP * Math.max(0, rows.length - 1);
+
+const widthOnScreen = (scale, narrow) => (narrow ? (WIDTH * scale - NATIVE_GAP) / 2 : WIDTH * scale);
 
 const snap = (value, offset) => {
   const nearest = offset + NATIVE_GRID * Math.round((value - offset) / NATIVE_GRID);
@@ -775,12 +818,12 @@ const snap = (value, offset) => {
 
 // Lines the dashboard up with Apple's widgets when it is close, and keeps it on
 // screen, including after moving to a smaller display.
-const fit = (layout, { boxes, gap }) => {
+const fit = (layout, { boxes, gap, narrow }) => {
   const wanted = layout || { x: (window.innerWidth - WIDTH) / 2, y: TOP, scale: 1 };
   const largest = Math.min(MAX_SCALE, window.innerWidth / WIDTH, (window.innerHeight - gap) / boxes);
   const scale = between(snap(wanted.scale * WIDTH, -NATIVE_GAP) / WIDTH, MIN_SCALE, largest);
   return {
-    x: between(snap(wanted.x, NATIVE_GAP), 0, window.innerWidth - WIDTH * scale),
+    x: between(snap(wanted.x, NATIVE_GAP), 0, window.innerWidth - widthOnScreen(scale, narrow)),
     y: between(snap(wanted.y, NATIVE_GAP), 0, window.innerHeight - boxes * scale - gap),
     scale,
   };
@@ -806,9 +849,10 @@ const startDrag = (event, element, dispatch, change) => {
   // Copied now because React clears the event once this handler returns.
   const { clientX, clientY } = event;
   const box = element.getBoundingClientRect();
-  const start = { x: box.left, y: box.top, scale: box.width / WIDTH };
-  const gap = rowGap(currentSettings.closed);
-  const height = { boxes: element.offsetHeight - gap / start.scale, gap };
+  const start = { x: box.left, y: box.top, scale: parseFloat(element.style.getPropertyValue("--scale")) };
+  const rows = arrange(currentSettings);
+  const gap = rowGap(rows);
+  const height = { boxes: element.offsetHeight - gap / start.scale, gap, narrow: isNarrow(rows) };
   let layout = null;
   const move = (e) => {
     const dx = e.clientX - clientX;
@@ -862,7 +906,7 @@ const MenuItem = ({ checked, onClick, children }) => (
     aria-checked={checked}
     onClick={onClick}
   >
-    {checked !== undefined && <span>{checked && <Check />}</span>}{children}
+    <span>{checked && <Check />}</span>{children}
   </button>
 );
 
@@ -887,9 +931,9 @@ const Menu = ({ x, y, height, place, children }) => {
   );
 };
 
-const SettingsMenu = ({ settings, place, dispatch }) => (
+const SettingsMenu = ({ settings, place, right, dispatch }) => (
   <Menu
-    x={place.x + (WIDTH - 12) * place.scale - MENU_WIDTH}
+    x={right - 12 * place.scale - MENU_WIDTH}
     y={place.y + 42 * place.scale}
     height={254}
     place={place}
@@ -925,16 +969,25 @@ const SettingsMenu = ({ settings, place, dispatch }) => (
   </Menu>
 );
 
-// The right-click menu: close this box, or reopen any that are closed.
-const BoxMenu = ({ box, x, y, settings, place, dispatch }) => (
-  <Menu x={x} y={y} height={10 + 22 * (settings.closed.length + 1) + 11} place={place}>
-    {box && <MenuItem onClick={() => setClosed(box, true, dispatch)}>Close {BOXES[box].name}</MenuItem>}
-    {box && settings.closed.length > 0 && <div className={menuLine} />}
-    {settings.closed.map((other) => (
-      <MenuItem key={other} onClick={() => setClosed(other, false, dispatch)}>Reopen {BOXES[other].name}</MenuItem>
-    ))}
-  </Menu>
-);
+// The right-click menu: this box's width, closing it, and reopening any that are closed.
+const BoxMenu = ({ box, x, y, settings, place, dispatch }) => {
+  const { closed } = settings;
+  const shown = [].concat(...arrange(settings)).find((item) => item.box === box);
+  const items = (shown ? 3 : 0) + closed.length;
+  const lines = (shown ? 1 : 0) + (shown && closed.length > 0 ? 1 : 0);
+  return (
+    <Menu x={x} y={y} height={10 + 22 * items + 11 * lines} place={place}>
+      {shown && <MenuItem checked={!shown.half} onClick={() => setWidth(box, "full", dispatch)}>Full Width</MenuItem>}
+      {shown && <MenuItem checked={shown.half} onClick={() => setWidth(box, "half", dispatch)}>Half Width</MenuItem>}
+      {shown && <div className={menuLine} />}
+      {shown && <MenuItem onClick={() => setClosed(box, true, dispatch)}>Close {BOXES[box].name}</MenuItem>}
+      {shown && closed.length > 0 && <div className={menuLine} />}
+      {closed.map((other) => (
+        <MenuItem key={other} onClick={() => setClosed(other, false, dispatch)}>Reopen {BOXES[other].name}</MenuItem>
+      ))}
+    </Menu>
+  );
+};
 
 const openBoxMenu = (event, settings, dispatch) => {
   event.preventDefault();
@@ -970,50 +1023,47 @@ const closeMenuWhenLeaving = (dispatch) => {
 };
 
 // Only used to fit the dashboard before it is measured.
-const typicalHeight = (closed, serversRunning) => ({
-  boxes: rowHeights(closed, serversRunning).reduce((sum, height) => sum + height, 0) || 54,
-  gap: rowGap(closed),
+const typicalHeight = (rows, serversRunning) => ({
+  boxes: rows.reduce((sum, row) => sum + Math.max(...row.map(({ box }) => boxHeight(box, row, serversRunning))), 0) || 54,
+  gap: rowGap(rows),
+  narrow: isNarrow(rows),
 });
 
-const Boxes = ({ sources, servers, expanded, closed, dispatch }) => {
-  const isOpen = (box) => !closed.includes(box);
-  const topBoxes = [["leetcode", LeetCode], ["claude", Claude]].filter(([box]) => isOpen(box));
-  // A top box fills the row when the other one is closed.
-  const topClass = topBoxes.length === 1 ? `${panel} ${wide}` : panel;
-  const loading = (box, className) => <div key={box} className={className} data-box={box}>Loading…</div>;
-  if (closed.length === Object.keys(BOXES).length) {
+const Boxes = ({ sources, servers, expanded, rows, dispatch }) => {
+  if (rows.length === 0) {
     return <div className={panel}>All boxes are closed. Right-click here to reopen one.</div>;
   }
+  const content = (box, props) => {
+    if (box === "leetcode" && sources.leetcode) return <LeetCode key={box} source={sources.leetcode} {...props} />;
+    if (box === "claude" && sources.claude) return <Claude key={box} source={sources.claude} {...props} />;
+    if (box === "contributions" && sources.github && sources.gitlab) {
+      return <Contributions key={box} github={sources.github} gitlab={sources.gitlab} {...props} />;
+    }
+    if (box === "servers" && servers) {
+      return <Servers key={box} source={servers} expanded={expanded} dispatch={dispatch} {...props} />;
+    }
+    return <div key={box} className={props.className} data-box={box}>Loading…</div>;
+  };
   return (
-    <div className={grid}>
-      {topBoxes.map(([box, Box]) =>
-        sources[box] ? <Box key={box} source={sources[box]} className={topClass} underButtons={topBoxes.length === 1} /> : loading(box, topClass)
-      )}
-      {isOpen("contributions") &&
-        (sources.github && sources.gitlab ? (
-          <Contributions
-            github={sources.github}
-            gitlab={sources.gitlab}
-            className={`${panel} ${wide}`}
-            underButtons={topBoxes.length === 0}
-          />
-        ) : loading("contributions", `${panel} ${wide}`))}
-      {isOpen("servers") &&
-        (servers ? (
-          <Servers
-            source={servers}
-            expanded={expanded}
-            className={`${panel} ${wide}`}
-            underButtons={topBoxes.length === 0 && !isOpen("contributions")}
-            dispatch={dispatch}
-          />
-        ) : loading("servers", `${panel} ${wide}`))}
+    <div className={grid} style={isNarrow(rows) ? { gridTemplateColumns: "1fr" } : {}}>
+      {[].concat(...rows.map((row, r) => row.map(({ box, half }, i) => content(box, {
+        className: half ? panel : `${panel} ${wide}`,
+        half,
+        paired: row.length === 2,
+        // The gear and × sit on the last box of the first row.
+        underButtons: r === 0 && i === row.length - 1,
+      }))))}
     </div>
   );
 };
 
 export const render = ({ sources, servers, expanded, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
-  const place = fit(layout, typicalHeight(settings.closed, runningProjects(servers).length > 0));
+  const rows = arrange(settings);
+  const narrow = isNarrow(rows);
+  const place = fit(layout, typicalHeight(rows, runningProjects(servers).length > 0));
+  // The buttons and the resize corner stay on a box when their row has only a half one.
+  const topInset = !narrow && isLoneHalf(rows[0]);
+  const bottomInset = !narrow && isLoneHalf(rows[rows.length - 1]);
   const settingsOpen = Boolean(openMenu && openMenu.type === "settings");
   return (
     <div
@@ -1022,6 +1072,7 @@ export const render = ({ sources, servers, expanded, failure, notice, layout, co
       style={{
         ...themeVariables(settings),
         ...position(place),
+        ...(narrow ? { width: `calc((${WIDTH}px - ${NATIVE_GAP}px / var(--scale)) / 2)` } : {}),
         opacity: covered ? 0 : 1,
         pointerEvents: covered ? "none" : "auto",
       }}
@@ -1040,10 +1091,10 @@ export const render = ({ sources, servers, expanded, failure, notice, layout, co
           onMouseDown={(e) => e.stopPropagation()}
         />
       )}
-      {sources ? <Boxes sources={sources} servers={servers} expanded={expanded} closed={settings.closed} dispatch={dispatch} /> : <div className={panel}>Loading…</div>}
+      {sources ? <Boxes sources={sources} servers={servers} expanded={expanded} rows={rows} dispatch={dispatch} /> : <div className={panel}>Loading…</div>}
       {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
       <div data-settings onMouseDown={(e) => e.stopPropagation()}>
-        <div className={cornerButtons}>
+        <div className={cornerButtons} style={topInset ? { right: `calc(${HALF_INSET} + 12px)` } : {}}>
           <button
             className={cornerButton}
             title="Settings"
@@ -1060,13 +1111,21 @@ export const render = ({ sources, servers, expanded, failure, notice, layout, co
             ×<span>This closes all Übersicht widgets</span>
           </button>
         </div>
-        {settingsOpen && <SettingsMenu settings={settings} place={place} dispatch={dispatch} />}
+        {settingsOpen && (
+          <SettingsMenu
+            settings={settings}
+            place={place}
+            right={place.x + widthOnScreen(place.scale, narrow || topInset)}
+            dispatch={dispatch}
+          />
+        )}
         {openMenu && openMenu.type === "box" && (
           <BoxMenu {...openMenu} settings={settings} place={place} dispatch={dispatch} />
         )}
       </div>
       <div
         className={resizeHandle}
+        style={bottomInset ? { right: `calc(${HALF_INSET})` } : {}}
         title="Drag to resize, double-click to reset"
         onMouseDown={(e) => {
           e.stopPropagation();
