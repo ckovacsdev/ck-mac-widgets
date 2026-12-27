@@ -6,6 +6,12 @@ const TOP = 40;
 const WIDTH = 860;
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 2.5;
+// Measured from Apple's desktop widgets, in screen points. These stay the same at any
+// dashboard scale. Apple's widgets start 16 points in and repeat every 180.
+const NATIVE_RADIUS = 26.5;
+const NATIVE_GAP = 16;
+const NATIVE_GRID = 180;
+const SNAP_DISTANCE = 12;
 const STORAGE_KEY = "coding-widget-layout";
 const SETTINGS_KEY = "coding-widget-settings";
 
@@ -213,33 +219,39 @@ const resizeHandle = css`
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 24px;
-  height: 24px;
+  width: calc(22px / var(--scale));
+  height: calc(22px / var(--scale));
   cursor: nwse-resize;
+  /* An arc that follows the rounded corner. */
   &::after {
     content: "";
     position: absolute;
-    right: 6px;
-    bottom: 6px;
-    width: 8px;
-    height: 8px;
-    border: solid ${COLORS.muted};
-    border-width: 0 2px 2px 0;
-    border-radius: 0 0 4px 0;
+    right: calc(3px / var(--scale));
+    bottom: calc(3px / var(--scale));
+    width: calc(${NATIVE_RADIUS - 3}px / var(--scale));
+    height: calc(${NATIVE_RADIUS - 3}px / var(--scale));
+    box-sizing: border-box;
+    border: solid transparent;
+    border-width: calc(2px / var(--scale));
+    border-bottom-color: ${COLORS.muted};
+    border-right-color: ${COLORS.muted};
+    border-radius: 50%;
+    clip-path: inset(50% 0 0 50%);
+    opacity: 0.7;
   }
-  &:hover::after { border-color: ${COLORS.ink}; }
+  &:hover::after { opacity: 1; }
 `;
 const grid = css`
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: calc(${NATIVE_GAP}px / var(--scale));
 `;
 const panel = css`
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   padding: 18px 20px 14px;
-  border-radius: 14px;
+  border-radius: calc(${NATIVE_RADIUS}px / var(--scale));
   background: var(--panel);
   -webkit-backdrop-filter: blur(20px);
 `;
@@ -251,7 +263,7 @@ const heading = css`
   font-size: 14px;
   font-weight: 600;
 `;
-const cornerButtons = css`position: absolute; top: 12px; right: 12px; display: flex; gap: 2px;`;
+const cornerButtons = css`position: absolute; z-index: 1; top: 12px; right: 12px; display: flex; gap: 2px;`;
 const cornerButton = css`
   width: 26px;
   height: 26px;
@@ -564,19 +576,29 @@ const watchMissionControl = async (isCurrent, dispatch) => {
 
 const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
 
-// Keeps the dashboard on screen, including after moving to a smaller display.
-const fit = (layout, height) => {
+// The dashboard's height is its boxes, which scale, plus a gap between rows, which does not.
+const rowGap = (closed) =>
+  !closed.includes("contributions") && !(closed.includes("leetcode") && closed.includes("claude")) ? NATIVE_GAP : 0;
+
+const snap = (value, offset) => {
+  const nearest = offset + NATIVE_GRID * Math.round((value - offset) / NATIVE_GRID);
+  return Math.abs(nearest - value) <= SNAP_DISTANCE ? nearest : value;
+};
+
+// Lines the dashboard up with Apple's widgets when it is close, and keeps it on
+// screen, including after moving to a smaller display.
+const fit = (layout, { boxes, gap }) => {
   const wanted = layout || { x: (window.innerWidth - WIDTH) / 2, y: TOP, scale: 1 };
-  const largest = Math.min(MAX_SCALE, window.innerWidth / WIDTH, window.innerHeight / height);
-  const scale = between(wanted.scale, MIN_SCALE, largest);
+  const largest = Math.min(MAX_SCALE, window.innerWidth / WIDTH, (window.innerHeight - gap) / boxes);
+  const scale = between(snap(wanted.scale * WIDTH, -NATIVE_GAP) / WIDTH, MIN_SCALE, largest);
   return {
-    x: between(wanted.x, 0, window.innerWidth - WIDTH * scale),
-    y: between(wanted.y, 0, window.innerHeight - height * scale),
+    x: between(snap(wanted.x, NATIVE_GAP), 0, window.innerWidth - WIDTH * scale),
+    y: between(snap(wanted.y, NATIVE_GAP), 0, window.innerHeight - boxes * scale - gap),
     scale,
   };
 };
 
-const position = ({ x, y, scale }) => ({ left: x, top: y, transform: `scale(${scale})` });
+const position = ({ x, y, scale }) => ({ left: x, top: y, transform: `scale(${scale})`, "--scale": scale });
 
 const saveLayout = (layout, dispatch) => {
   try {
@@ -595,9 +617,10 @@ const startDrag = (event, element, dispatch, change) => {
   event.preventDefault();
   // Copied now because React clears the event once this handler returns.
   const { clientX, clientY } = event;
-  const height = element.offsetHeight;
   const box = element.getBoundingClientRect();
   const start = { x: box.left, y: box.top, scale: box.width / WIDTH };
+  const gap = rowGap(currentSettings.closed);
+  const height = { boxes: element.offsetHeight - gap / start.scale, gap };
   let layout = null;
   const move = (e) => {
     const dx = e.clientX - clientX;
@@ -608,6 +631,7 @@ const startDrag = (event, element, dispatch, change) => {
     Object.assign(element.style, {
       left: `${layout.x}px`, top: `${layout.y}px`, transform: `scale(${layout.scale})`,
     });
+    element.style.setProperty("--scale", layout.scale);
   };
   const stop = () => {
     window.removeEventListener("mousemove", move);
@@ -621,12 +645,12 @@ const startDrag = (event, element, dispatch, change) => {
 const moveBy = (start, dx, dy) => ({ ...start, x: start.x + dx, y: start.y + dy });
 
 // The top-left corner stays put, so growth stops at the edge of the screen.
-const resizeBy = (start, dx, dy, height) => ({
+const resizeBy = (start, dx, dy, { boxes, gap }) => ({
   ...start,
   scale: between(
-    start.scale + (dx / WIDTH + dy / height) / 2,
+    start.scale + (dx / WIDTH + dy / boxes) / 2,
     MIN_SCALE,
-    Math.min((window.innerWidth - start.x) / WIDTH, (window.innerHeight - start.y) / height)
+    Math.min((window.innerWidth - start.x) / WIDTH, (window.innerHeight - start.y - gap) / boxes)
   ),
 });
 
@@ -761,7 +785,7 @@ const closeMenuWhenLeaving = (dispatch) => {
 const typicalHeight = (closed) => {
   const top = closed.includes("leetcode") && closed.includes("claude") ? 0 : 219;
   const bottom = closed.includes("contributions") ? 0 : 219;
-  return top + bottom + (top && bottom ? 12 : 0) || 54;
+  return { boxes: top + bottom || 54, gap: rowGap(closed) };
 };
 
 const Boxes = ({ sources, closed }) => {
