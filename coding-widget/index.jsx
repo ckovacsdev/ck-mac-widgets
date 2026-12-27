@@ -1,8 +1,12 @@
 import { css, run } from "uebersicht";
 
-// Position and width of the dashboard, in screen points.
+// Size and starting position of the dashboard, in screen points. Dragging and
+// resizing it are remembered in Übersicht's local storage.
 const TOP = 40;
 const WIDTH = 860;
+const MIN_SCALE = 0.5;
+const MAX_SCALE = 2.5;
+const STORAGE_KEY = "coding-widget-layout";
 
 const COLORS = {
   ink: "#efefef",
@@ -16,29 +20,67 @@ const COLORS = {
 
 export const command = "/usr/bin/python3 coding-widget/lib/fetch.py";
 export const refreshFrequency = 60 * 1000;
-export const initialState = { sources: null, failure: null };
+
+const loadLayout = () => {
+  try {
+    const { x, y, scale } = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return [x, y, scale].every(Number.isFinite) ? { x, y, scale } : null;
+  } catch (e) {
+    return null;
+  }
+};
+
+// A null layout means the default: full size, centered near the top.
+export const initialState = { sources: null, failure: null, layout: loadLayout() };
 
 export const updateState = (event, previous) => {
   if (event.type === "QUIT_FAILED") return { ...previous, failure: "Could not quit Übersicht" };
+  if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
-    return { sources: JSON.parse(event.output), failure: null };
+    return { ...previous, sources: JSON.parse(event.output), failure: null };
   } catch (e) {
     return { ...previous, failure: String(event.error || "The data script failed") };
   }
 };
 
 export const className = `
-  top: ${TOP}px;
-  left: 50%;
-  width: ${WIDTH}px;
-  margin-left: -${WIDTH / 2}px;
+  top: 0;
+  left: 0;
   color: ${COLORS.ink};
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
-  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
 `;
 
+const dashboard = css`
+  position: absolute;
+  width: ${WIDTH}px;
+  transform-origin: 0 0;
+  cursor: grab;
+  &:active { cursor: grabbing; }
+`;
+const resizeHandle = css`
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  &::after {
+    content: "";
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 8px;
+    height: 8px;
+    border: solid ${COLORS.muted};
+    border-width: 0 2px 2px 0;
+    border-radius: 0 0 4px 0;
+  }
+  &:hover::after { border-color: ${COLORS.ink}; }
+`;
 const grid = css`
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -266,8 +308,82 @@ const Contributions = ({ github, gitlab }) => {
 const quit = (dispatch) =>
   run("/bin/bash coding-widget/lib/quit.sh").catch(() => dispatch({ type: "QUIT_FAILED" }));
 
-export const render = ({ sources, failure }, dispatch) => (
-  <div>
+const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
+
+// Keeps the dashboard on screen, including after moving to a smaller display.
+const fit = (layout, height) => {
+  const wanted = layout || { x: (window.innerWidth - WIDTH) / 2, y: TOP, scale: 1 };
+  const largest = Math.min(MAX_SCALE, window.innerWidth / WIDTH, window.innerHeight / height);
+  const scale = between(wanted.scale, MIN_SCALE, largest);
+  return {
+    x: between(wanted.x, 0, window.innerWidth - WIDTH * scale),
+    y: between(wanted.y, 0, window.innerHeight - height * scale),
+    scale,
+  };
+};
+
+const position = ({ x, y, scale }) => ({ left: x, top: y, transform: `scale(${scale})` });
+
+const saveLayout = (layout, dispatch) => {
+  try {
+    if (layout) localStorage.setItem(STORAGE_KEY, JSON.stringify(layout));
+    else localStorage.removeItem(STORAGE_KEY);
+  } catch (e) {
+    // Storage is unavailable; the layout still applies until the next reload.
+  }
+  dispatch({ type: "LAYOUT", layout });
+};
+
+// Follows the mouse until it is released. `change` turns the distance moved into a layout.
+const startDrag = (event, element, dispatch, change) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  // Copied now because React clears the event once this handler returns.
+  const { clientX, clientY } = event;
+  const height = element.offsetHeight;
+  const box = element.getBoundingClientRect();
+  const start = { x: box.left, y: box.top, scale: box.width / WIDTH };
+  let layout = null;
+  const move = (e) => {
+    const dx = e.clientX - clientX;
+    const dy = e.clientY - clientY;
+    // Ignore tiny movements, so a plain click changes nothing.
+    if (!layout && Math.hypot(dx, dy) < 3) return;
+    layout = fit(change(start, dx, dy, height), height);
+    Object.assign(element.style, {
+      left: `${layout.x}px`, top: `${layout.y}px`, transform: `scale(${layout.scale})`,
+    });
+  };
+  const stop = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", stop);
+    if (layout) saveLayout(layout, dispatch);
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", stop);
+};
+
+const moveBy = (start, dx, dy) => ({ ...start, x: start.x + dx, y: start.y + dy });
+
+// The top-left corner stays put, so growth stops at the edge of the screen.
+const resizeBy = (start, dx, dy, height) => ({
+  ...start,
+  scale: between(
+    start.scale + (dx / WIDTH + dy / height) / 2,
+    MIN_SCALE,
+    Math.min((window.innerWidth - start.x) / WIDTH, (window.innerHeight - start.y) / height)
+  ),
+});
+
+// Close to the real height; only used to fit the dashboard before it is measured.
+const TYPICAL_HEIGHT = 450;
+
+export const render = ({ sources, failure, layout }, dispatch) => (
+  <div
+    className={dashboard}
+    style={position(fit(layout, TYPICAL_HEIGHT))}
+    onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
+  >
     {sources ? (
       <div className={grid}>
         <Claude source={sources.claude} />
@@ -276,6 +392,21 @@ export const render = ({ sources, failure }, dispatch) => (
       </div>
     ) : <div className={panel}>Loading…</div>}
     {failure && <div className={problem}>⚠ {failure}</div>}
-    <button className={closeButton} title="Quit Übersicht" aria-label="Quit Übersicht" onClick={() => quit(dispatch)}>×</button>
+    <button
+      className={closeButton}
+      title="Quit Übersicht"
+      aria-label="Quit Übersicht"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={() => quit(dispatch)}
+    >×</button>
+    <div
+      className={resizeHandle}
+      title="Drag to resize, double-click to reset"
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        startDrag(e, e.currentTarget.parentElement, dispatch, resizeBy);
+      }}
+      onDoubleClick={() => saveLayout(null, dispatch)}
+    />
   </div>
 );

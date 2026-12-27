@@ -31,6 +31,6 @@ To count private contributions, turn on the private contributions setting in you
 - The Claude panel asks the installed `claude` program for usage through an experimental request. It uses no tokens from your plan, but a Claude Code update could break it. The LeetCode, GitHub and GitLab sources are also unofficial and could change.
 - GitHub's public calendar uses UTC days, so evening work in the Americas can appear under the next day.
 - Commits mirrored between GitHub and GitLab count twice.
-- Hover over a day to see the GitHub/GitLab split. If hovering does nothing, check Übersicht's interaction settings.
-- The × in the top-right corner quits Übersicht, which stops its local server and any other widgets you run in it. To start again, open Übersicht from Applications. If × does nothing, turn on **Enable interaction** in Übersicht's preferences.
-- To move or resize the dashboard, change `TOP` and `WIDTH` at the top of `index.jsx`.
+- Hover over a day to see the GitHub/GitLab split. If hovering does nothing, turn on **Enable interaction** in Übersicht's preferences.
+- The × in the top-right corner quits Übersicht, which stops its local server and any other widgets you run in it. To start again, open Übersicht from Applications. This, moving and resizing need **Enable interaction** too.
+- Drag the dashboard anywhere to move it, or drag its bottom-right corner to resize it. Double-click that corner to reset both. Your layout is remembered.
