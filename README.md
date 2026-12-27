@@ -4,9 +4,9 @@ Desktop widgets for macOS. Each one lives in its own folder, with its own setup 
 
 ## Widgets
 
-| Widget | Purpose | Built with |
-|---|---|---|
-| [coding-widget](coding-widget/) | Displays LeetCode progress, Claude usage limits, and GitHub and GitLab contributions | [Übersicht](https://tracesof.net/uebersicht/) |
+| Widget | Purpose |
+|---|---|
+| [coding-widget](coding-widget/) | Displays LeetCode progress, Claude usage limits, and GitHub and GitLab contributions
 
 ## Getting started
 
