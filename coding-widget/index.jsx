@@ -31,10 +31,13 @@ const loadLayout = () => {
 };
 
 // A null layout means the default: full size, centered near the top.
-export const initialState = { sources: null, failure: null, layout: loadLayout(), covered: false };
+export const initialState = { sources: null, failure: null, layout: loadLayout(), covered: false, notice: null };
 
 export const updateState = (event, previous) => {
   if (event.type === "QUIT_FAILED") return { ...previous, failure: "Could not quit Übersicht" };
+  if (event.type === "FINDER_DENIED") {
+    return { ...previous, notice: "To keep icons clear, allow Übersicht to control Finder in Privacy & Security > Automation" };
+  }
   if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open };
   if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
@@ -310,29 +313,56 @@ const Contributions = ({ github, gitlab }) => {
 const quit = (dispatch) =>
   run("/bin/bash coding-widget/lib/quit.sh").catch(() => dispatch({ type: "QUIT_FAILED" }));
 
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let dashboardElement = null;
+
+// Every few seconds, moves desktop icons out from under the dashboard.
+const keepIconsClear = async (isCurrent, dispatch) => {
+  // Skip ordinary browsers, where the dashboard is not really on the desktop.
+  if (!window.webkit || !window.webkit.messageHandlers) return;
+  while (isCurrent()) {
+    await pause(5000);
+    const { screen } = window;
+    // Finder measures from the top of the main screen; this page starts below the menu bar.
+    const menuBar = screen.height - window.innerHeight;
+    const onMainScreen = !screen.availLeft && (screen.availTop || 0) <= menuBar;
+    const box = dashboardElement && dashboardElement.getBoundingClientRect();
+    if (!box || !box.width || !onMainScreen) continue;
+    const place = [box.left, box.top + menuBar, box.width, box.height].map(Math.round).join(" ");
+    const result = await run(`osascript -l JavaScript coding-widget/lib/clear-icons.js ${place}`).catch(() => "");
+    if (result.trim() === "denied") {
+      dispatch({ type: "FINDER_DENIED" });
+      return;
+    }
+  }
+};
+
+export const init = (dispatch) => {
+  // Only the newest loops keep going if Übersicht loads the widget again.
+  const loop = (window.codingWidgetLoop = {});
+  const isCurrent = () => window.codingWidgetLoop === loop;
+  watchMissionControl(isCurrent, dispatch);
+  keepIconsClear(isCurrent, dispatch);
+};
+
 // Hides the dashboard during Mission Control, like the built-in widgets. Each run of
 // the helper waits for the next change; exec lets it notice when Übersicht quits.
-export const init = (dispatch) => {
-  // Only the newest loop keeps going if Übersicht loads the widget again.
-  const loop = (window.codingWidgetWatch = {});
-  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const watch = async () => {
-    let open = false;
-    while (window.codingWidgetWatch === loop) {
-      const started = Date.now();
-      let next = false; // If the helper is missing or fails, stay visible.
-      try {
-        const output = await run(`exec coding-widget/lib/mission-control-watch ${open ? "open" : "closed"}`);
-        next = output.trim() === "open";
-      } catch (e) {
-        await pause(30000);
-      }
-      if (next !== open) dispatch({ type: "MISSION_CONTROL", open: next });
-      else if (Date.now() - started < 1000) await pause(1000);
-      open = next;
+const watchMissionControl = async (isCurrent, dispatch) => {
+  let open = false;
+  while (isCurrent()) {
+    const started = Date.now();
+    let next = false; // If the helper is missing or fails, stay visible.
+    try {
+      const output = await run(`exec coding-widget/lib/mission-control-watch ${open ? "open" : "closed"}`);
+      next = output.trim() === "open";
+    } catch (e) {
+      await pause(30000);
     }
-  };
-  watch();
+    if (next !== open) dispatch({ type: "MISSION_CONTROL", open: next });
+    else if (Date.now() - started < 1000) await pause(1000);
+    open = next;
+  }
 };
 
 const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
@@ -405,9 +435,10 @@ const resizeBy = (start, dx, dy, height) => ({
 // Close to the real height; only used to fit the dashboard before it is measured.
 const TYPICAL_HEIGHT = 450;
 
-export const render = ({ sources, failure, layout, covered }, dispatch) => (
+export const render = ({ sources, failure, layout, covered, notice }, dispatch) => (
   <div
     className={dashboard}
+    ref={(element) => { dashboardElement = element; }}
     style={{
       ...position(fit(layout, TYPICAL_HEIGHT)),
       opacity: covered ? 0 : 1,
@@ -422,7 +453,7 @@ export const render = ({ sources, failure, layout, covered }, dispatch) => (
         <Contributions github={sources.github} gitlab={sources.gitlab} />
       </div>
     ) : <div className={panel}>Loading…</div>}
-    {failure && <div className={problem}>⚠ {failure}</div>}
+    {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
     <button
       className={closeButton}
       title="Quit Übersicht"
