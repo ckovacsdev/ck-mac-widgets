@@ -194,7 +194,11 @@ export const updateState = (event, previous) => {
   }
   if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open, menu: null };
   if (event.type === "MENU") return { ...previous, menu: event.menu };
-  if (event.type === "SETTINGS") return { ...previous, settings: event.settings, menu: null };
+  if (event.type === "SETTINGS") {
+    // The settings menu stays open for more changes; the right-click menu is done after one.
+    const { menu } = previous;
+    return { ...previous, settings: event.settings, menu: menu && menu.type === "settings" ? menu : null };
+  }
   if (event.type === "SERVERS") return { ...previous, servers: { ...previous.servers, ...event.servers } };
   if (event.type === "EXPAND") {
     const others = previous.expanded.filter((id) => id !== event.id);

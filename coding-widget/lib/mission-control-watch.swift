@@ -27,8 +27,10 @@ func missionControlState(known: String) -> String {
 }
 
 let known = CommandLine.arguments.dropFirst().first ?? "closed"
-// Return now and then even without a change, so a reloaded widget leaves nothing behind.
-let deadline = Date().addingTimeInterval(300)
+// Return every few seconds even without a change. While this waits it holds one of the few
+// connections Übersicht's page may have, and a reloaded widget leaves its helper behind.
+// With a long wait those add up until the page can no longer load anything.
+let deadline = Date().addingTimeInterval(8)
 var state = known
 // The parent becomes process 1 when Übersicht quits.
 while state == known && Date() < deadline && getppid() != 1 {
