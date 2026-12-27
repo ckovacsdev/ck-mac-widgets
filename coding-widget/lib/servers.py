@@ -248,6 +248,8 @@ def find_projects():
             if project not in clusters or not name:
                 continue
             root = Path(project)
+            if c["role"] == "registry":
+                age = 0  # It outlives the cluster, so it says nothing about how long the project has been up.
         elif c["compose"]:
             if c["compose"] not in published:
                 continue
