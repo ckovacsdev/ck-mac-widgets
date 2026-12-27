@@ -1,0 +1,35 @@
+# coding-widget
+
+A live desktop dashboard for macOS:
+
+- **Top left:** Claude Pro/Max usage limits (5-hour and weekly)
+- **Top right:** LeetCode problems solved
+- **Bottom:** GitHub and GitLab contributions, added together per day
+
+Each panel shows when it was last updated. If a refresh fails, it keeps the last good data and says so.
+
+## Setup
+
+You need [Übersicht](https://tracesof.net/uebersicht/) (`brew install --cask ubersicht`), Apple's Command Line Tools (`xcode-select --install`) and, for the Claude panel, [Claude Code](https://claude.com/claude-code) logged in to a Pro or Max plan.
+
+1. Run `./setup.sh`. The first run creates `config.json`.
+2. Put your usernames in `config.json`.
+3. Run `./setup.sh` again.
+
+## No API keys
+
+- **GitHub, GitLab and LeetCode:** the widget reads public profile data, using only your usernames.
+- **Claude:** it asks the installed `claude` program, which uses its own login. The widget never sees that login.
+
+`config.json` holds only usernames and is ignored by git.
+
+To count private contributions, turn on the private contributions setting in your GitHub and GitLab profiles. Anyone can then see your daily counts, but not the repositories or details.
+
+## Good to know
+
+- Claude refreshes every 5 minutes; everything else every 15. To refresh now, run `/usr/bin/python3 lib/fetch.py --force`; the widget picks it up within a minute.
+- The Claude panel asks the installed `claude` program for usage through an experimental request. It uses no tokens from your plan, but a Claude Code update could break it. The LeetCode, GitHub and GitLab sources are also unofficial and could change.
+- GitHub's public calendar uses UTC days, so evening work in the Americas can appear under the next day.
+- Commits mirrored between GitHub and GitLab count twice.
+- Hover over a day to see the GitHub/GitLab split. If hovering does nothing, check Übersicht's interaction settings.
+- To move or resize the dashboard, change `TOP` and `WIDTH` at the top of `index.jsx`.
