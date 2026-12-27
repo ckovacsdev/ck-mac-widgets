@@ -33,4 +33,5 @@ To count private contributions, turn on the private contributions setting in you
 - Commits mirrored between GitHub and GitLab count twice.
 - Hover over a day to see the GitHub/GitLab split. If hovering does nothing, turn on **Enable interaction** in Übersicht's preferences.
 - The × in the top-right corner quits Übersicht, which stops its local server and any other widgets you run in it. To start again, open Übersicht from Applications. This, moving and resizing need **Enable interaction** too.
+- The dashboard hides while Mission Control is open. `setup.sh` builds a small helper for this, because Übersicht has no setting for it. The helper relies on how the macOS Dock behaves, so a macOS update could break it; the dashboard would then just stay visible.
 - Drag the dashboard anywhere to move it, or drag its bottom-right corner to resize it. Double-click that corner to reset both. Your layout is remembered.

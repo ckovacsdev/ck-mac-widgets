@@ -18,6 +18,11 @@ if [ -e "$link" ] && [ ! -L "$link" ]; then
 fi
 ln -sfn "$PWD" "$link"
 
+echo "Building the Mission Control helper..."
+if ! swiftc -O lib/mission-control-watch.swift -o lib/mission-control-watch; then
+  echo "Skipped: the widget will stay visible in Mission Control. Install Apple's tools with: xcode-select --install" >&2
+fi
+
 echo "Fetching data..."
 /usr/bin/python3 lib/fetch.py --force | /usr/bin/python3 -c '
 import json, sys

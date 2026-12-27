@@ -1,5 +1,7 @@
 .DS_Store
 __pycache__/
+# Built by setup.sh
+coding-widget/lib/mission-control-watch
 # Personal settings
 config.json
 .env

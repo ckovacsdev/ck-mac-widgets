@@ -31,10 +31,11 @@ const loadLayout = () => {
 };
 
 // A null layout means the default: full size, centered near the top.
-export const initialState = { sources: null, failure: null, layout: loadLayout() };
+export const initialState = { sources: null, failure: null, layout: loadLayout(), covered: false };
 
 export const updateState = (event, previous) => {
   if (event.type === "QUIT_FAILED") return { ...previous, failure: "Could not quit Übersicht" };
+  if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open };
   if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
     return { ...previous, sources: JSON.parse(event.output), failure: null };
@@ -59,6 +60,7 @@ const dashboard = css`
   width: ${WIDTH}px;
   transform-origin: 0 0;
   cursor: grab;
+  transition: opacity 0.12s;
   &:active { cursor: grabbing; }
 `;
 const resizeHandle = css`
@@ -308,6 +310,31 @@ const Contributions = ({ github, gitlab }) => {
 const quit = (dispatch) =>
   run("/bin/bash coding-widget/lib/quit.sh").catch(() => dispatch({ type: "QUIT_FAILED" }));
 
+// Hides the dashboard during Mission Control, like the built-in widgets. Each run of
+// the helper waits for the next change; exec lets it notice when Übersicht quits.
+export const init = (dispatch) => {
+  // Only the newest loop keeps going if Übersicht loads the widget again.
+  const loop = (window.codingWidgetWatch = {});
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const watch = async () => {
+    let open = false;
+    while (window.codingWidgetWatch === loop) {
+      const started = Date.now();
+      let next = false; // If the helper is missing or fails, stay visible.
+      try {
+        const output = await run(`exec coding-widget/lib/mission-control-watch ${open ? "open" : "closed"}`);
+        next = output.trim() === "open";
+      } catch (e) {
+        await pause(30000);
+      }
+      if (next !== open) dispatch({ type: "MISSION_CONTROL", open: next });
+      else if (Date.now() - started < 1000) await pause(1000);
+      open = next;
+    }
+  };
+  watch();
+};
+
 const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
 
 // Keeps the dashboard on screen, including after moving to a smaller display.
@@ -378,10 +405,14 @@ const resizeBy = (start, dx, dy, height) => ({
 // Close to the real height; only used to fit the dashboard before it is measured.
 const TYPICAL_HEIGHT = 450;
 
-export const render = ({ sources, failure, layout }, dispatch) => (
+export const render = ({ sources, failure, layout, covered }, dispatch) => (
   <div
     className={dashboard}
-    style={position(fit(layout, TYPICAL_HEIGHT))}
+    style={{
+      ...position(fit(layout, TYPICAL_HEIGHT)),
+      opacity: covered ? 0 : 1,
+      pointerEvents: covered ? "none" : "auto",
+    }}
     onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
   >
     {sources ? (
