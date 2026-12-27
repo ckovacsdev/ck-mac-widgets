@@ -412,9 +412,18 @@ const Claude = ({ source, className }) => (
   </div>
 );
 
-const LeetCode = ({ source, className }) => (
+const inDays = (count) => `${count} ${count === 1 ? "day" : "days"}`;
+
+const LeetCode = ({ source, className, underButtons }) => (
   <div className={className} data-box="leetcode">
-    <div className={heading}>LeetCode</div>
+    <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
+      <span>LeetCode</span>
+      {source.data && source.data.streak && (
+        <span className={muted}>
+          Streak: {inDays(source.data.streak.current)} · Longest: {inDays(source.data.streak.longest)}
+        </span>
+      )}
+    </div>
     {source.data ? (
       <div className={leetcodeBody}>
         <div>
@@ -434,7 +443,7 @@ const LeetCode = ({ source, className }) => (
   </div>
 );
 
-const Contributions = ({ github, gitlab, className, atTop }) => {
+const Contributions = ({ github, gitlab, className, underButtons }) => {
   const hub = (github.data && github.data.days) || {};
   const lab = (gitlab.data && gitlab.data.days) || {};
   // Public GitHub days are in UTC, so its newest day can be ahead of the local date.
@@ -462,7 +471,7 @@ const Contributions = ({ github, gitlab, className, atTop }) => {
 
   return (
     <div className={className} data-box="contributions">
-      <div className={heading} style={atTop ? { paddingRight: 56 } : {}}>
+      <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
         <span>{(hubTotal + labTotal).toLocaleString()} contributions in the last year</span>
         <span className={muted}>
           GitHub {github.data ? hubTotal.toLocaleString() : "–"} · GitLab {gitlab.data ? labTotal.toLocaleString() : "–"}
@@ -767,7 +776,7 @@ const Boxes = ({ sources, closed }) => {
   return (
     <div className={grid}>
       {topBoxes.map(([box, Box]) =>
-        sources[box] ? <Box key={box} source={sources[box]} className={topClass} /> : loading(box, topClass)
+        sources[box] ? <Box key={box} source={sources[box]} className={topClass} underButtons={topBoxes.length === 1} /> : loading(box, topClass)
       )}
       {isOpen("contributions") &&
         (sources.github && sources.gitlab ? (
@@ -775,7 +784,7 @@ const Boxes = ({ sources, closed }) => {
             github={sources.github}
             gitlab={sources.gitlab}
             className={`${panel} ${wide}`}
-            atTop={topBoxes.length === 0}
+            underButtons={topBoxes.length === 0}
           />
         ) : loading("contributions", `${panel} ${wide}`))}
     </div>

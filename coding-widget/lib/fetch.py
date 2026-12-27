@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -120,20 +120,45 @@ def fetch_claude(config):
     raise RuntimeError("Claude Code did not report usage")
 
 
+def current_streak(active_days, today):
+    """Count the days in a row up to today, or up to yesterday if today has none yet."""
+    day = today if today in active_days else today - timedelta(days=1)
+    streak = 0
+    while day in active_days:
+        streak += 1
+        day -= timedelta(days=1)
+    return streak
+
+
 def fetch_leetcode(config):
-    query = """query($u: String!) {
+    query = """query($u: String!, $lastYear: Int!) {
       allQuestionsCount { difficulty count }
-      matchedUser(username: $u) { submitStatsGlobal { acSubmissionNum { difficulty count } } }
+      matchedUser(username: $u) { 
+        submitStatsGlobal { acSubmissionNum { difficulty count } }
+        userCalendar { streak submissionCalendar }
+        lastYear: userCalendar(year: $lastYear) { submissionCalendar }
+      }
     }"""
+    today = datetime.now(timezone.utc).date()  # LeetCode's days are in UTC.
     data = json.loads(http_get(
         "https://leetcode.com/graphql", {"Referer": "https://leetcode.com"},
-        {"query": query, "variables": {"u": setting(config, "leetcode_username")}},
+        {"query": query, "variables": {"u": setting(config, "leetcode_username"), "lastYear": today.year - 1}},
     ))["data"]
     if not data["matchedUser"]:
         raise SetupNeeded("LeetCode username not found")
     totals = {row["difficulty"]: int(row["count"]) for row in data["allQuestionsCount"]}
     solved = data["matchedUser"]["submitStatsGlobal"]["acSubmissionNum"]
-    return {"solved": {row["difficulty"]: int(row["count"]) for row in solved}, "totals": totals}
+    # Last year is included so that a streak carries on through New Year.
+    calendars = [data["matchedUser"][key]["submissionCalendar"] for key in ("userCalendar", "lastYear")]
+    active_days = {datetime.fromtimestamp(int(day), timezone.utc).date()
+                   for calendar in calendars for day, count in json.loads(calendar or "{}").items() if count}
+    streak = current_streak(active_days, today)
+    return {
+        "solved": {row["difficulty"]: int(row["count"]) for row in solved},
+        "totals": totals,
+        # LeetCode's own "streak" is the longest one, not the current one.
+        "streak": {"current": streak, "longest": max(streak, int(data["matchedUser"]["userCalendar"]["streak"]))},
+    }
 
 
 class GitHubCalendar(HTMLParser):
