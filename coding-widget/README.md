@@ -6,7 +6,8 @@ A live desktop dashboard for macOS:
 
 - **Top left:** LeetCode problems solved, with your current and longest daily streaks
 - **Top right:** Claude Pro/Max usage limits (5-hour and weekly)
-- **Bottom:** GitHub and GitLab contributions, added together per day
+- **Middle:** GitHub and GitLab contributions, added together per day
+- **Bottom:** development servers running on your Mac, grouped by project
 
 Each panel shows when it was last updated. If a refresh fails, it keeps the last good data and says so.
 
@@ -27,9 +28,20 @@ You need [Übersicht](https://tracesof.net/uebersicht/) (`brew install --cask ub
 
 To count private contributions, turn on the private contributions setting in your GitHub and GitLab profiles. Anyone can then see your daily counts, but not the repositories or details.
 
+## Dev servers
+
+Each project has one row. Click a project with several servers to see them all, and click a server to open it in your browser.
+
+- **What counts:** a program that is waiting for connections and was started from inside a project folder (one with a `.git`, `package.json`, `pyproject.toml` or similar). Installed apps, macOS services and editor extensions are left out.
+- **Docker:** containers that publish a port are included. Docker Compose services share one row, together with anything else running from the same folder.
+- **Kubernetes:** a [k3d](https://k3d.io) cluster and the services [Tilt](https://tilt.dev) opens ports for share one row, named after the cluster.
+- **Not shown:** servers started outside a project folder, or by another user such as root. If a tool shows up that is not a server, add its name to `IGNORED_PROGRAMS` in `lib/servers.py`.
+
+The list updates every 5 seconds and never leaves your Mac.
+
 ## Good to know
 
-- Claude refreshes every 5 minutes; everything else every 15. To refresh now, run `/usr/bin/python3 lib/fetch.py --force`; the widget picks it up within a minute.
+- Claude refreshes every 5 minutes; LeetCode, GitHub and GitLab every 15. To refresh now, run `/usr/bin/python3 lib/fetch.py --force`; the widget picks it up within a minute.
 - The Claude panel asks the installed `claude` program for usage through an experimental request. It uses no tokens from your plan, but a Claude Code update could break it. The LeetCode, GitHub and GitLab sources are also unofficial and could change.
 - GitHub's public calendar uses UTC days, so evening work in the Americas can appear under the next day.
 - LeetCode streaks count any day with a submission, using UTC days as LeetCode does.

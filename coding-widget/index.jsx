@@ -109,9 +109,12 @@ const BOXES = {
   leetcode: { name: "LeetCode", sources: ["leetcode"] },
   claude: { name: "Claude Usage", sources: ["claude"] },
   contributions: { name: "Contributions", sources: ["github", "gitlab"] },
+  // Servers change often, so watchServers looks for them separately.
+  servers: { name: "Dev Servers", sources: [] },
 };
 
 export const refreshFrequency = 60 * 1000;
+const SERVERS_EVERY = 5 * 1000;
 
 const loadLayout = () => {
   try {
@@ -158,6 +161,7 @@ const saveSettings = (change, dispatch) => {
   }
   dispatch({ type: "SETTINGS", settings: currentSettings });
   // Load a reopened box now instead of at the next refresh.
+  if (reopened && !currentSettings.closed.includes("servers")) refreshServers(dispatch);
   if (reopened) {
     Promise.resolve(command())
       .then((output) => dispatch({ type: "UB/COMMAND_RAN", output }))
@@ -171,6 +175,9 @@ const setClosed = (box, closed, dispatch) =>
 // A null layout means the default: full size, centered near the top.
 export const initialState = {
   sources: null,
+  servers: null,
+  // The projects in the servers box that show all their servers.
+  expanded: [],
   failure: null,
   notice: null,
   layout: loadLayout(),
@@ -188,6 +195,11 @@ export const updateState = (event, previous) => {
   if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open, menu: null };
   if (event.type === "MENU") return { ...previous, menu: event.menu };
   if (event.type === "SETTINGS") return { ...previous, settings: event.settings, menu: null };
+  if (event.type === "SERVERS") return { ...previous, servers: { ...previous.servers, ...event.servers } };
+  if (event.type === "EXPAND") {
+    const others = previous.expanded.filter((id) => id !== event.id);
+    return { ...previous, expanded: others.length < previous.expanded.length ? others : others.concat(event.id) };
+  }
   if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
     return { ...previous, sources: { ...previous.sources, ...JSON.parse(event.output) }, failure: null };
@@ -383,6 +395,36 @@ const cell = css`
     pointer-events: none;
   }
 `;
+// A fixed height, so servers starting and stopping never resize the dashboard.
+const serverList = css`
+  height: 112px;
+  margin: 0 -8px;
+  overflow-y: auto;
+  & button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    outline: 0;
+    cursor: pointer;
+  }
+  & button:disabled { cursor: default; }
+  & button:hover:enabled, & button:focus-visible { background: var(--line); }
+`;
+const serverGrid = css`display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 0 4px 18px;`;
+const chevron = css`flex: none; width: 10px; transition: transform 0.12s; & svg { display: block; }`;
+const clipped = css`min-width: 0; overflow: hidden; text-overflow: ellipsis;`;
+const pushed = css`margin-left: auto;`;
 const legend = css`display: flex; align-items: center; gap: 3px;`;
 const swatch = css`width: 11px; height: 11px; border-radius: 2px;`;
 
@@ -538,6 +580,90 @@ const Contributions = ({ github, gitlab, className, underButtons }) => {
   );
 };
 
+const runningFor = (seconds) => {
+  const [size, unit] = [[86400, "d"], [3600, "h"], [60, "m"]].find(([length]) => seconds >= length) || [];
+  return size ? `${Math.floor(seconds / size)}${unit}` : "just started";
+};
+
+// The address goes through a shell, so anything but a plain local one is refused.
+const openServer = (url) => {
+  if (/^http:\/\/localhost:\d+(\/[\w.\/-]*)?$/.test(url)) run(`open ${url}`).catch(() => {});
+};
+
+const Server = ({ server, children }) => (
+  <button
+    disabled={!server.url}
+    title={server.url ? `Open ${server.url}` : undefined}
+    onClick={() => openServer(server.url)}
+  >
+    {children}
+  </button>
+);
+
+const Project = ({ project, open, dispatch }) => {
+  const { name, servers, seconds } = project;
+  const time = <span className={`${muted} ${pushed}`}>{runningFor(seconds)}</span>;
+  if (servers.length === 1) {
+    const [server] = servers;
+    return (
+      <Server server={server}>
+        <span className={chevron} />
+        <span className={clipped}>{name}</span>
+        <span className={`${muted} ${clipped}`}>{server.kind || (server.name !== name ? server.name : "")}</span>
+        <span>:{server.port}</span>
+        {time}
+      </Server>
+    );
+  }
+  return (
+    <div>
+      <button aria-expanded={open} onClick={() => dispatch({ type: "EXPAND", id: project.id })}>
+        <span className={chevron} style={open ? { transform: "rotate(90deg)" } : {}}>
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3.5 1.5L7 5L3.5 8.5" />
+          </svg>
+        </span>
+        <span className={clipped}>{name}</span>
+        <span className={muted}>{servers.length} services</span>
+        {time}
+      </button>
+      {open && (
+        <div className={serverGrid}>
+          {servers.map((server) => (
+            <Server key={`${server.name}:${server.port}`} server={server}>
+              <span className={clipped}>{server.name}</span>
+              {server.port ? <span>:{server.port}</span> : <span className={muted}>no open port</span>}
+              {server.kind && <span className={`${muted} ${clipped}`}>{server.kind}</span>}
+            </Server>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const Servers = ({ source, expanded, className, underButtons, dispatch }) => {
+  const projects = (source.data && source.data.projects) || [];
+  return (
+    <div className={className} data-box="servers">
+      <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
+        <span>Dev servers</span>
+        {projects.length > 0 && (
+          <span className={muted}>{projects.length} {projects.length === 1 ? "project" : "projects"} running</span>
+        )}
+      </div>
+      {/* Pressing a row should not start dragging the dashboard. */}
+      <div className={serverList} onMouseDown={(e) => { if (e.target.closest("button")) e.stopPropagation(); }}>
+        {source.data && projects.length === 0 && <span className={muted} style={{ padding: "0 8px" }}>No dev servers are running.</span>}
+        {projects.map((project) => (
+          <Project key={project.id} project={project} open={expanded.includes(project.id)} dispatch={dispatch} />
+        ))}
+      </div>
+      <Footer sources={[source]} />
+    </div>
+  );
+};
+
 // Quits the whole app, which also stops its local server and every other widget.
 const quit = (dispatch) =>
   run("/bin/bash coding-widget/lib/quit.sh").catch(() => dispatch({ type: "QUIT_FAILED" }));
@@ -567,12 +693,29 @@ const keepIconsClear = async (isCurrent, dispatch) => {
   }
 };
 
+const refreshServers = async (dispatch) => {
+  try {
+    dispatch({ type: "SERVERS", servers: JSON.parse(await run("/usr/bin/python3 coding-widget/lib/servers.py")) });
+  } catch (e) {
+    dispatch({ type: "SERVERS", servers: { error: "Could not list servers" } });
+  }
+};
+
+// Looks for servers every few seconds, but only while their box is open.
+const watchServers = async (isCurrent, dispatch) => {
+  while (isCurrent()) {
+    if (!currentSettings.closed.includes("servers")) await refreshServers(dispatch);
+    await pause(SERVERS_EVERY);
+  }
+};
+
 export const init = (dispatch) => {
   // Only the newest loops keep going if Übersicht loads the widget again.
   const loop = (window.codingWidgetLoop = {});
   const isCurrent = () => window.codingWidgetLoop === loop;
   watchMissionControl(isCurrent, dispatch);
   keepIconsClear(isCurrent, dispatch);
+  watchServers(isCurrent, dispatch);
   closeMenuWhenLeaving(dispatch);
 };
 
@@ -597,9 +740,15 @@ const watchMissionControl = async (isCurrent, dispatch) => {
 
 const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
 
-// The dashboard's height is its boxes, which scale, plus a gap between rows, which does not.
-const rowGap = (closed) =>
-  !closed.includes("contributions") && !(closed.includes("leetcode") && closed.includes("claude")) ? NATIVE_GAP : 0;
+// The heights of the open rows, close to the real ones.
+const rowHeights = (closed) => [
+  closed.includes("leetcode") && closed.includes("claude") ? 0 : 219,
+  closed.includes("contributions") ? 0 : 219,
+  closed.includes("servers") ? 0 : 207,
+].filter(Boolean);
+
+// The dashboard's height is its boxes, which scale, plus gaps between rows, which do not.
+const rowGap = (closed) => NATIVE_GAP * Math.max(0, rowHeights(closed).length - 1);
 
 const snap = (value, offset) => {
   const nearest = offset + NATIVE_GRID * Math.round((value - offset) / NATIVE_GRID);
@@ -724,7 +873,7 @@ const SettingsMenu = ({ settings, place, dispatch }) => (
   <Menu
     x={place.x + (WIDTH - 12) * place.scale - MENU_WIDTH}
     y={place.y + 42 * place.scale}
-    height={232}
+    height={254}
     place={place}
   >
     <div className={menuTitle}>Show</div>
@@ -802,14 +951,13 @@ const closeMenuWhenLeaving = (dispatch) => {
   window.codingWidgetMenu = listeners;
 };
 
-// Close to the real height; only used to fit the dashboard before it is measured.
-const typicalHeight = (closed) => {
-  const top = closed.includes("leetcode") && closed.includes("claude") ? 0 : 219;
-  const bottom = closed.includes("contributions") ? 0 : 219;
-  return { boxes: top + bottom || 54, gap: rowGap(closed) };
-};
+// Only used to fit the dashboard before it is measured.
+const typicalHeight = (closed) => ({
+  boxes: rowHeights(closed).reduce((sum, height) => sum + height, 0) || 54,
+  gap: rowGap(closed),
+});
 
-const Boxes = ({ sources, closed }) => {
+const Boxes = ({ sources, servers, expanded, closed, dispatch }) => {
   const isOpen = (box) => !closed.includes(box);
   const topBoxes = [["leetcode", LeetCode], ["claude", Claude]].filter(([box]) => isOpen(box));
   // A top box fills the row when the other one is closed.
@@ -832,11 +980,21 @@ const Boxes = ({ sources, closed }) => {
             underButtons={topBoxes.length === 0}
           />
         ) : loading("contributions", `${panel} ${wide}`))}
+      {isOpen("servers") &&
+        (servers ? (
+          <Servers
+            source={servers}
+            expanded={expanded}
+            className={`${panel} ${wide}`}
+            underButtons={topBoxes.length === 0 && !isOpen("contributions")}
+            dispatch={dispatch}
+          />
+        ) : loading("servers", `${panel} ${wide}`))}
     </div>
   );
 };
 
-export const render = ({ sources, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
+export const render = ({ sources, servers, expanded, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
   const place = fit(layout, typicalHeight(settings.closed));
   const settingsOpen = Boolean(openMenu && openMenu.type === "settings");
   return (
@@ -852,7 +1010,7 @@ export const render = ({ sources, failure, notice, layout, covered, settings, me
       onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
       onContextMenu={(e) => openBoxMenu(e, settings, dispatch)}
     >
-      {sources ? <Boxes sources={sources} closed={settings.closed} /> : <div className={panel}>Loading…</div>}
+      {sources ? <Boxes sources={sources} servers={servers} expanded={expanded} closed={settings.closed} dispatch={dispatch} /> : <div className={panel}>Loading…</div>}
       {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
       <div data-settings onMouseDown={(e) => e.stopPropagation()}>
         <div className={cornerButtons}>

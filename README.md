@@ -6,7 +6,7 @@ Desktop widgets for macOS. Each one lives in its own folder, with its own setup 
 
 | Widget | Purpose |
 |---|---|
-| [coding-widget](coding-widget/) | Displays LeetCode progress, Claude usage limits, and GitHub and GitLab contributions
+| [coding-widget](coding-widget/) | Displays LeetCode progress, Claude usage limits, GitHub and GitLab contributions, and running dev servers
 
 ## Getting started
 
