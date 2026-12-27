@@ -315,6 +315,9 @@ const quitButton = css`
     pointer-events: none;
   }
 `;
+// Übersicht ignores clicks that miss every widget. While a menu is open, this invisible
+// sheet covers the screen behind the boxes, so a click on the desktop closes the menu.
+const backdrop = css`position: absolute; z-index: -1; cursor: default;`;
 // Sized and spaced like a macOS menu.
 const MENU_WIDTH = 208;
 const menu = css`
@@ -1025,6 +1028,18 @@ export const render = ({ sources, servers, expanded, failure, notice, layout, co
       onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
       onContextMenu={(e) => openBoxMenu(e, settings, dispatch)}
     >
+      {openMenu && (
+        <div
+          className={backdrop}
+          style={{
+            left: -place.x / place.scale,
+            top: -place.y / place.scale,
+            width: window.innerWidth / place.scale,
+            height: window.innerHeight / place.scale,
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+        />
+      )}
       {sources ? <Boxes sources={sources} servers={servers} expanded={expanded} closed={settings.closed} dispatch={dispatch} /> : <div className={panel}>Loading…</div>}
       {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
       <div data-settings onMouseDown={(e) => e.stopPropagation()}>
