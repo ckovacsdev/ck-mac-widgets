@@ -98,7 +98,13 @@ const themeVariables = ({ mode, accent }) => {
   };
 };
 
-export const command = "/usr/bin/python3 coding-widget/lib/fetch.py";
+// The boxes in the dashboard and the data each one needs.
+const BOXES = {
+  leetcode: { name: "LeetCode", sources: ["leetcode"] },
+  claude: { name: "Claude Usage", sources: ["claude"] },
+  contributions: { name: "Contributions", sources: ["github", "gitlab"] },
+};
+
 export const refreshFrequency = 60 * 1000;
 
 const loadLayout = () => {
@@ -117,10 +123,44 @@ const loadSettings = () => {
   } catch (e) {
     // Unreadable settings fall back to the defaults.
   }
-  const { mode, accent } = saved || {};
+  const { mode, accent, closed } = saved || {};
   const known = (options, name) => Object.prototype.hasOwnProperty.call(options, name);
-  return { mode: known(MODES, mode) ? mode : "Dark", accent: known(ACCENTS, accent) ? accent : "Blue" };
+  return {
+    mode: known(MODES, mode) ? mode : "Dark",
+    accent: known(ACCENTS, accent) ? accent : "Blue",
+    closed: Array.isArray(closed) ? Object.keys(BOXES).filter((box) => closed.includes(box)) : [],
+  };
 };
+
+let currentSettings = loadSettings();
+
+// Fetches data for the open boxes only, so a closed box makes no requests.
+export const command = () => {
+  const open = Object.keys(BOXES).filter((box) => !currentSettings.closed.includes(box));
+  const sources = [].concat(...open.map((box) => BOXES[box].sources));
+  if (sources.length === 0) return "{}";
+  return run(`/usr/bin/python3 coding-widget/lib/fetch.py ${sources.join(" ")}`);
+};
+
+const saveSettings = (change, dispatch) => {
+  const reopened = change.closed && currentSettings.closed.some((box) => !change.closed.includes(box));
+  currentSettings = { ...currentSettings, ...change };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(currentSettings));
+  } catch (e) {
+    // Storage is unavailable; the choice still applies until the next reload.
+  }
+  dispatch({ type: "SETTINGS", settings: currentSettings });
+  // Load a reopened box now instead of at the next refresh.
+  if (reopened) {
+    Promise.resolve(command())
+      .then((output) => dispatch({ type: "UB/COMMAND_RAN", output }))
+      .catch((error) => dispatch({ type: "UB/COMMAND_RAN", error }));
+  }
+};
+
+const setClosed = (box, closed, dispatch) =>
+  saveSettings({ closed: currentSettings.closed.filter((b) => b !== box).concat(closed ? box : []) }, dispatch);
 
 // A null layout means the default: full size, centered near the top.
 export const initialState = {
@@ -129,8 +169,9 @@ export const initialState = {
   notice: null,
   layout: loadLayout(),
   covered: false,
-  settings: loadSettings(),
-  menuOpen: false,
+  settings: currentSettings,
+  // Either { type: "settings" } or { type: "box", box, x, y } while a menu is open.
+  menu: null,
 };
 
 export const updateState = (event, previous) => {
@@ -138,12 +179,12 @@ export const updateState = (event, previous) => {
   if (event.type === "FINDER_DENIED") {
     return { ...previous, notice: "To keep icons clear, allow Übersicht to control Finder in Privacy & Security > Automation" };
   }
-  if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open, menuOpen: false };
-  if (event.type === "MENU") return { ...previous, menuOpen: event.open };
-  if (event.type === "SETTINGS") return { ...previous, settings: event.settings, menuOpen: false };
+  if (event.type === "MISSION_CONTROL") return { ...previous, covered: event.open, menu: null };
+  if (event.type === "MENU") return { ...previous, menu: event.menu };
+  if (event.type === "SETTINGS") return { ...previous, settings: event.settings, menu: null };
   if (event.type === "LAYOUT") return { ...previous, layout: event.layout };
   try {
-    return { ...previous, sources: JSON.parse(event.output), failure: null };
+    return { ...previous, sources: { ...previous.sources, ...JSON.parse(event.output) }, failure: null };
   } catch (e) {
     return { ...previous, failure: String(event.error || "The data script failed") };
   }
@@ -226,18 +267,16 @@ const cornerButton = css`
   &:hover, &:focus-visible, &[aria-expanded="true"] { background: var(--line); color: ${COLORS.ink}; }
 `;
 // Sized and spaced like a macOS menu.
+const MENU_WIDTH = 208;
 const menu = css`
   position: absolute;
   z-index: 2;
-  top: 42px;
-  right: 12px;
-  width: 208px;
+  width: ${MENU_WIDTH}px;
   box-sizing: border-box;
   padding: 5px;
   border-radius: 10px;
   background: var(--raised);
   box-shadow: 0 0 0 0.5px var(--line), 0 10px 30px rgba(0, 0, 0, 0.35);
-  transform-origin: 100% 0;
   font-size: 13px;
   cursor: default;
 `;
@@ -347,8 +386,8 @@ const Bar = ({ label, value, percent, color = COLORS.accent }) => (
   </div>
 );
 
-const Claude = ({ source }) => (
-  <div className={panel}>
+const Claude = ({ source, className }) => (
+  <div className={className} data-box="claude">
     <div className={heading}>Claude usage</div>
     <div className={body}>
       {source.data &&
@@ -373,8 +412,8 @@ const Claude = ({ source }) => (
   </div>
 );
 
-const LeetCode = ({ source }) => (
-  <div className={panel}>
+const LeetCode = ({ source, className }) => (
+  <div className={className} data-box="leetcode">
     <div className={heading}>LeetCode</div>
     {source.data ? (
       <div className={leetcodeBody}>
@@ -395,7 +434,7 @@ const LeetCode = ({ source }) => (
   </div>
 );
 
-const Contributions = ({ github, gitlab }) => {
+const Contributions = ({ github, gitlab, className, atTop }) => {
   const hub = (github.data && github.data.days) || {};
   const lab = (gitlab.data && gitlab.data.days) || {};
   // Public GitHub days are in UTC, so its newest day can be ahead of the local date.
@@ -422,8 +461,8 @@ const Contributions = ({ github, gitlab }) => {
   const color = (count) => COLORS.levels[count ? 1 + cuts.filter((cut) => count > cut).length : 0];
 
   return (
-    <div className={`${panel} ${wide}`}>
-      <div className={heading}>
+    <div className={className} data-box="contributions">
+      <div className={heading} style={atTop ? { paddingRight: 56 } : {}}>
         <span>{(hubTotal + labTotal).toLocaleString()} contributions in the last year</span>
         <span className={muted}>
           GitHub {github.data ? hubTotal.toLocaleString() : "–"} · GitLab {gitlab.data ? labTotal.toLocaleString() : "–"}
@@ -542,7 +581,8 @@ const saveLayout = (layout, dispatch) => {
 
 // Follows the mouse until it is released. `change` turns the distance moved into a layout.
 const startDrag = (event, element, dispatch, change) => {
-  if (event.button !== 0) return;
+  // Control-click is a right-click.
+  if (event.button !== 0 || event.ctrlKey) return;
   event.preventDefault();
   // Copied now because React clears the event once this handler returns.
   const { clientX, clientY } = event;
@@ -594,56 +634,99 @@ const Check = () => (
   </svg>
 );
 
-const SettingsMenu = ({ settings, scale, dispatch }) => {
-  const choose = (change) => {
-    const next = { ...settings, ...change };
-    try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-    } catch (e) {
-      // Storage is unavailable; the choice still applies until the next reload.
-    }
-    dispatch({ type: "SETTINGS", settings: next });
-  };
-  // Undo the dashboard's scale, so the menu is always the size of a real one.
+const MenuItem = ({ checked, onClick, children }) => (
+  <button
+    className={menuItem}
+    role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
+    aria-checked={checked}
+    onClick={onClick}
+  >
+    {checked !== undefined && <span>{checked && <Check />}</span>}{children}
+  </button>
+);
+
+// Places a menu at a point on the screen, moved if needed so that all of it shows. The
+// dashboard's scale is undone, so the menu is always the size of a real one.
+const Menu = ({ x, y, height, place, children }) => {
+  const left = between(x, 4, window.innerWidth - MENU_WIDTH - 4);
+  const top = between(y, 4, window.innerHeight - height - 4);
   return (
-    <div className={menu} role="menu" style={{ transform: `scale(${1 / scale})` }}>
-      <div className={menuTitle}>Appearance</div>
-      {Object.keys(MODES).map((mode) => (
-        <button
-          key={mode}
-          className={menuItem}
-          role="menuitemradio"
-          aria-checked={settings.mode === mode}
-          onClick={() => choose({ mode })}
-        >
-          <span>{settings.mode === mode && <Check />}</span>{mode}
-        </button>
-      ))}
-      <div className={menuLine} />
-      <div className={menuTitle}>Accent Color</div>
-      <div className={swatches}>
-        {Object.keys(ACCENTS).map((accent) => (
-          <button
-            key={accent}
-            className={swatchButton}
-            role="menuitemradio"
-            aria-checked={settings.accent === accent}
-            aria-label={accent}
-            title={accent}
-            style={{ background: ACCENTS[accent].swatch }}
-            onClick={() => choose({ accent })}
-          >
-            {settings.accent === accent && <Check />}
-          </button>
-        ))}
-      </div>
+    <div
+      className={menu}
+      role="menu"
+      style={{
+        left: (left - place.x) / place.scale,
+        top: (top - place.y) / place.scale,
+        transform: `scale(${1 / place.scale})`,
+        transformOrigin: "0 0",
+      }}
+    >
+      {children}
     </div>
   );
 };
 
+const SettingsMenu = ({ settings, place, dispatch }) => (
+  <Menu
+    x={place.x + (WIDTH - 12) * place.scale - MENU_WIDTH}
+    y={place.y + 42 * place.scale}
+    height={232}
+    place={place}
+  >
+    <div className={menuTitle}>Show</div>
+    {Object.keys(BOXES).map((box) => {
+      const open = !settings.closed.includes(box);
+      return <MenuItem key={box} checked={open} onClick={() => setClosed(box, open, dispatch)}>{BOXES[box].name}</MenuItem>;
+    })}
+    <div className={menuLine} />
+    <div className={menuTitle}>Appearance</div>
+    {Object.keys(MODES).map((mode) => (
+      <MenuItem key={mode} checked={settings.mode === mode} onClick={() => saveSettings({ mode }, dispatch)}>{mode}</MenuItem>
+    ))}
+    <div className={menuLine} />
+    <div className={menuTitle}>Accent Color</div>
+    <div className={swatches}>
+      {Object.keys(ACCENTS).map((accent) => (
+        <button
+          key={accent}
+          className={swatchButton}
+          role="menuitemradio"
+          aria-checked={settings.accent === accent}
+          aria-label={accent}
+          title={accent}
+          style={{ background: ACCENTS[accent].swatch }}
+          onClick={() => saveSettings({ accent }, dispatch)}
+        >
+          {settings.accent === accent && <Check />}
+        </button>
+      ))}
+    </div>
+  </Menu>
+);
+
+// The right-click menu: close this box, or reopen any that are closed.
+const BoxMenu = ({ box, x, y, settings, place, dispatch }) => (
+  <Menu x={x} y={y} height={10 + 22 * (settings.closed.length + 1) + 11} place={place}>
+    {box && <MenuItem onClick={() => setClosed(box, true, dispatch)}>Close {BOXES[box].name}</MenuItem>}
+    {box && settings.closed.length > 0 && <div className={menuLine} />}
+    {settings.closed.map((other) => (
+      <MenuItem key={other} onClick={() => setClosed(other, false, dispatch)}>Reopen {BOXES[other].name}</MenuItem>
+    ))}
+  </Menu>
+);
+
+const openBoxMenu = (event, settings, dispatch) => {
+  event.preventDefault();
+  if (event.target.closest("[data-settings]")) return;
+  const element = event.target.closest("[data-box]");
+  const box = element ? element.getAttribute("data-box") : null;
+  if (!box && settings.closed.length === 0) return;
+  dispatch({ type: "MENU", menu: { type: "box", box, x: event.clientX, y: event.clientY } });
+};
+
 // Closes the menu on a click elsewhere, on Escape, or when another app takes over.
 const closeMenuWhenLeaving = (dispatch) => {
-  const close = () => dispatch({ type: "MENU", open: false });
+  const close = () => dispatch({ type: "MENU", menu: null });
   const listeners = {
     mousedown: (e) => {
       if (!(e.target.closest && e.target.closest("[data-settings]"))) close();
@@ -666,10 +749,42 @@ const closeMenuWhenLeaving = (dispatch) => {
 };
 
 // Close to the real height; only used to fit the dashboard before it is measured.
-const TYPICAL_HEIGHT = 450;
+const typicalHeight = (closed) => {
+  const top = closed.includes("leetcode") && closed.includes("claude") ? 0 : 219;
+  const bottom = closed.includes("contributions") ? 0 : 219;
+  return top + bottom + (top && bottom ? 12 : 0) || 54;
+};
 
-export const render = ({ sources, failure, notice, layout, covered, settings, menuOpen }, dispatch) => {
-  const place = fit(layout, TYPICAL_HEIGHT);
+const Boxes = ({ sources, closed }) => {
+  const isOpen = (box) => !closed.includes(box);
+  const topBoxes = [["leetcode", LeetCode], ["claude", Claude]].filter(([box]) => isOpen(box));
+  // A top box fills the row when the other one is closed.
+  const topClass = topBoxes.length === 1 ? `${panel} ${wide}` : panel;
+  const loading = (box, className) => <div key={box} className={className} data-box={box}>Loading…</div>;
+  if (closed.length === Object.keys(BOXES).length) {
+    return <div className={panel}>All boxes are closed. Right-click here to reopen one.</div>;
+  }
+  return (
+    <div className={grid}>
+      {topBoxes.map(([box, Box]) =>
+        sources[box] ? <Box key={box} source={sources[box]} className={topClass} /> : loading(box, topClass)
+      )}
+      {isOpen("contributions") &&
+        (sources.github && sources.gitlab ? (
+          <Contributions
+            github={sources.github}
+            gitlab={sources.gitlab}
+            className={`${panel} ${wide}`}
+            atTop={topBoxes.length === 0}
+          />
+        ) : loading("contributions", `${panel} ${wide}`))}
+    </div>
+  );
+};
+
+export const render = ({ sources, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
+  const place = fit(layout, typicalHeight(settings.closed));
+  const settingsOpen = Boolean(openMenu && openMenu.type === "settings");
   return (
     <div
       className={dashboard}
@@ -681,14 +796,9 @@ export const render = ({ sources, failure, notice, layout, covered, settings, me
         pointerEvents: covered ? "none" : "auto",
       }}
       onMouseDown={(e) => startDrag(e, e.currentTarget, dispatch, moveBy)}
+      onContextMenu={(e) => openBoxMenu(e, settings, dispatch)}
     >
-      {sources ? (
-        <div className={grid}>
-          <LeetCode source={sources.leetcode} />
-          <Claude source={sources.claude} />
-          <Contributions github={sources.github} gitlab={sources.gitlab} />
-        </div>
-      ) : <div className={panel}>Loading…</div>}
+      {sources ? <Boxes sources={sources} closed={settings.closed} /> : <div className={panel}>Loading…</div>}
       {(failure || notice) && <div className={problem}>⚠ {failure || notice}</div>}
       <div data-settings onMouseDown={(e) => e.stopPropagation()}>
         <div className={cornerButtons}>
@@ -697,12 +807,15 @@ export const render = ({ sources, failure, notice, layout, covered, settings, me
             title="Settings"
             aria-label="Settings"
             aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => dispatch({ type: "MENU", open: !menuOpen })}
+            aria-expanded={settingsOpen}
+            onClick={() => dispatch({ type: "MENU", menu: settingsOpen ? null : { type: "settings" } })}
           ><Gear /></button>
           <button className={cornerButton} title="Quit Übersicht" aria-label="Quit Übersicht" onClick={() => quit(dispatch)}>×</button>
         </div>
-        {menuOpen && <SettingsMenu settings={settings} scale={place.scale} dispatch={dispatch} />}
+        {settingsOpen && <SettingsMenu settings={settings} place={place} dispatch={dispatch} />}
+        {openMenu && openMenu.type === "box" && (
+          <BoxMenu {...openMenu} settings={settings} place={place} dispatch={dispatch} />
+        )}
       </div>
       <div
         className={resizeHandle}

@@ -1,6 +1,10 @@
 #!/usr/bin/python3
 """Print dashboard data as JSON. Standard library only (macOS Python 3.9+).
 
+    fetch.py [--force] [claude] [leetcode] [github] [gitlab]
+
+Only the named sources are contacted and printed; with no names, all of them are.
+
 Each source is cached and refreshed on its own schedule. When a refresh fails,
 the last good data is kept and an error is reported beside it.
 """
@@ -206,6 +210,7 @@ def refresh(name, entry, config, force):
 
 def main():
     force = "--force" in sys.argv
+    wanted = [name for name in SOURCES if name in sys.argv[1:]] or list(SOURCES)
     try:
         config = json.loads((ROOT / "config.json").read_text())
     except FileNotFoundError:
@@ -218,11 +223,11 @@ def main():
     if cache.get("config") != config:
         cache = {"config": config}
     with ThreadPoolExecutor() as pool:
-        jobs = {name: pool.submit(refresh, name, cache.get(name, {}), config, force) for name in SOURCES}
+        jobs = {name: pool.submit(refresh, name, cache.get(name, {}), config, force) for name in wanted}
         result = {name: job.result() for name, job in jobs.items()}
     CACHE.parent.mkdir(parents=True, exist_ok=True)
     temporary = CACHE.with_suffix(f".{os.getpid()}.tmp")
-    temporary.write_text(json.dumps({"config": config, **result}))
+    temporary.write_text(json.dumps({**cache, "config": config, **result}))
     temporary.replace(CACHE)
     print(json.dumps(result))
 

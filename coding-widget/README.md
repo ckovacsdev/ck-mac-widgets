@@ -35,5 +35,6 @@ To count private contributions, turn on the private contributions setting in you
 - The × in the top-right corner quits Übersicht, which stops its local server and any other widgets you run in it. To start again, open Übersicht from Applications. This, moving and resizing need **Enable interaction** too.
 - The dashboard hides while Mission Control is open. `setup.sh` builds a small helper for this, because Übersicht has no setting for it. The helper relies on how the macOS Dock behaves, so a macOS update could break it; the dashboard would then just stay visible.
 - Desktop icons under the dashboard move to the nearest free space within a few seconds. Only their position changes, never the files. macOS asks once to let Übersicht control Finder; if you decline, icons stay put. This works on the main display, and only when icons are not sorted or in Stacks.
-- The gear in the top-right corner switches between light and dark and sets the accent color. Your choice is remembered.
+- Right-click a box to close it. A closed box makes no requests for data. To bring it back, right-click any other box, or use the gear menu.
+- The gear in the top-right corner shows or hides boxes, switches between light and dark and sets the accent color. Your choice is remembered.
 - Drag the dashboard anywhere to move it, or drag its bottom-right corner to resize it. Double-click that corner to reset both. Your layout is remembered.
