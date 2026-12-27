@@ -37,7 +37,7 @@ Each project has one row. Click a project with several servers to see them all, 
 - **Kubernetes:** a [k3d](https://k3d.io) cluster and the services [Tilt](https://tilt.dev) opens ports for share one row, named after the cluster.
 - **Not shown:** servers started outside a project folder, or by another user such as root. If a tool shows up that is not a server, add its name to `IGNORED_PROGRAMS` in `lib/servers.py`.
 
-The list updates every 5 seconds and never leaves your Mac.
+The list updates every 5 seconds and never leaves your Mac. When nothing is running, the box shrinks to its heading.
 
 ## Good to know
 

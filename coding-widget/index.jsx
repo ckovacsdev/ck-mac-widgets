@@ -395,7 +395,9 @@ const cell = css`
     pointer-events: none;
   }
 `;
-// A fixed height, so servers starting and stopping never resize the dashboard.
+// Just the heading, for when no servers are running.
+const headerOnly = css`padding-bottom: 18px; & > div { margin-bottom: 0; }`;
+// A fixed height, so the dashboard keeps its size as more servers start and stop.
 const serverList = css`
   height: 112px;
   margin: 0 -8px;
@@ -642,19 +644,28 @@ const Project = ({ project, open, dispatch }) => {
   );
 };
 
+const runningProjects = (servers) => (servers && servers.data && servers.data.projects) || [];
+
 const Servers = ({ source, expanded, className, underButtons, dispatch }) => {
-  const projects = (source.data && source.data.projects) || [];
+  const projects = runningProjects(source);
+  if (projects.length === 0) {
+    return (
+      <div className={`${className} ${headerOnly}`} data-box="servers">
+        <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
+          <span>Dev servers</span>
+          {source.error ? <span className={problem}>⚠ {source.error}</span> : <span className={muted}>None running</span>}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={className} data-box="servers">
       <div className={heading} style={underButtons ? { paddingRight: 56 } : {}}>
         <span>Dev servers</span>
-        {projects.length > 0 && (
-          <span className={muted}>{projects.length} {projects.length === 1 ? "project" : "projects"} running</span>
-        )}
+        <span className={muted}>{projects.length} {projects.length === 1 ? "project" : "projects"} running</span>
       </div>
       {/* Pressing a row should not start dragging the dashboard. */}
       <div className={serverList} onMouseDown={(e) => { if (e.target.closest("button")) e.stopPropagation(); }}>
-        {source.data && projects.length === 0 && <span className={muted} style={{ padding: "0 8px" }}>No dev servers are running.</span>}
         {projects.map((project) => (
           <Project key={project.id} project={project} open={expanded.includes(project.id)} dispatch={dispatch} />
         ))}
@@ -741,10 +752,10 @@ const watchMissionControl = async (isCurrent, dispatch) => {
 const between = (value, low, high) => Math.max(low, Math.min(value, Math.max(low, high)));
 
 // The heights of the open rows, close to the real ones.
-const rowHeights = (closed) => [
+const rowHeights = (closed, serversRunning) => [
   closed.includes("leetcode") && closed.includes("claude") ? 0 : 219,
   closed.includes("contributions") ? 0 : 219,
-  closed.includes("servers") ? 0 : 207,
+  closed.includes("servers") ? 0 : serversRunning ? 207 : 56,
 ].filter(Boolean);
 
 // The dashboard's height is its boxes, which scale, plus gaps between rows, which do not.
@@ -952,8 +963,8 @@ const closeMenuWhenLeaving = (dispatch) => {
 };
 
 // Only used to fit the dashboard before it is measured.
-const typicalHeight = (closed) => ({
-  boxes: rowHeights(closed).reduce((sum, height) => sum + height, 0) || 54,
+const typicalHeight = (closed, serversRunning) => ({
+  boxes: rowHeights(closed, serversRunning).reduce((sum, height) => sum + height, 0) || 54,
   gap: rowGap(closed),
 });
 
@@ -995,7 +1006,7 @@ const Boxes = ({ sources, servers, expanded, closed, dispatch }) => {
 };
 
 export const render = ({ sources, servers, expanded, failure, notice, layout, covered, settings, menu: openMenu }, dispatch) => {
-  const place = fit(layout, typicalHeight(settings.closed));
+  const place = fit(layout, typicalHeight(settings.closed, runningProjects(servers).length > 0));
   const settingsOpen = Boolean(openMenu && openMenu.type === "settings");
   return (
     <div
